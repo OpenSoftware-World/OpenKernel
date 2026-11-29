@@ -8,8 +8,12 @@ type: Task
 
 ---
 
-The person who committed the violation or whom you believe committed the violation: 
-Which rule is it violating?: 
-Briefly explain the incident: 
-Date of the incident: 
-Evidence and additional information:
+**The person who committed the violation or whom you believe committed the violation:**
+
+**Which rule is it violating?:** 
+
+**Briefly explain the incident:**
+
+**Date of the incident:**
+
+**Evidence and additional information:**
