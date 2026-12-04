@@ -205,7 +205,7 @@ Limitations:
 - **It stays polled on purpose.** The DSP handshake (`sb16_wait_ready()` before every byte) is part of the Sound Blaster command protocol: the card has no "give me the next byte" interrupt in this mode, only an end-of-transfer IRQ (IRQ5/IRQ7) that nothing in this driver waits for. Converting the handshake would mean polling anyway; a real improvement needs DMA first.
 - `sb16.initialized` is set during init but never checked before playback.
 - No volume control, no stereo, no 16-bit samples.
-- The `Makefile` lists the path as `Drivers/Sound/sb16.c`, but the real file is `Drivers/Sound/sb16/sb16.c`.
+- The `Makefile` lists `OpenKernel/Drivers/Sound/sb16/sb16.c`, which matches the real file path once the release-package layout is in place. The `OpenKernel/` prefix is the Makefile-wide layout assumption described in [02 - Getting Started](02-getting-started.md) section 3, not an error specific to this driver.
 
 ## 7. ATA - `Drivers/Ata/`
 

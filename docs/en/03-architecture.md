@@ -13,20 +13,21 @@ OpenKernel/
 ├── Kernel/                          Kernel core
 │   ├── ErrorHandler/panic.c         kernel_panic()
 │   ├── Components/
-│   │   ├── InterruptServices/       IDT, PIC remap, exception/IRQ dispatch
+│   │   └── InterruptServices/       GDT, IDT, PIC remap, exception/IRQ dispatch
+│   ├── KernelServices/
 │   │   ├── LogService/log.c         Coloured log output
 │   │   ├── SecurityChecker/         Runtime self-checks (PSC)
 │   │   ├── SystemManagement/        Shutdown / reboot / exit
-│   │   └── VirtualMem/              Paging setup
+│   │   └── VirtualMem/              Paging, demand paging, swap
 │   └── openkernel_information.h     Name, version, architecture
 │
 ├── SystemLib/                       Reusable kernel-side library
-│   ├── Memory/mem.c                 memset/memcpy/memcmp, kmalloc/kfree
+│   ├── Memory/mem.c                 memset/memcpy/memcmp, heap_init/kmalloc/kfree
 │   ├── Std/std.c                    String functions (no printf)
 │   ├── SystemIO/io.h                Port I/O inline functions
 │   ├── SystemIO/qemu_io.h           QEMU debug port 0xE9 (unused)
 │   ├── TimeMng/time.c               RTC reading, sleep, uptime
-│   ├── TaskMng/task.c               Task list structures
+│   ├── TaskMng/task.c               Preemptive round-robin task scheduler
 │   ├── TypeConversion/type_conv.c   itoa, atoi, hex, BCD
 │   ├── KernelFunc/kernel_func.c     Named kernel function registry
 │   ├── SysCalls/syscall.c           Internal dispatch table
@@ -34,6 +35,7 @@ OpenKernel/
 │
 ├── Drivers/                         Hardware drivers
 │   ├── Vga/                         Text mode 80x25
+│   ├── Framebuffer/                 Linear framebuffer graphics + 8x8 font
 │   ├── Cpu/                         CPUID, cli/sti/hlt
 │   ├── PIT/                         8253/8254 interval timer, 1 kHz IRQ0
 │   ├── Keyboard/                    PS/2 keyboard (IRQ1 driven)
@@ -46,20 +48,25 @@ OpenKernel/
 │   ├── Network/Ethernet/            Ethernet frame layer
 │   ├── Network/e1000/               Intel e1000
 │   ├── Network/RTL8139/             Realtek RTL8139
-│   ├── Framebuffer/                 Linear framebuffer graphics + 8x8 font
 │   └── openkernel_drivers_desc.h    Module metadata (unused)
 │
 ├── KernelAPI/                       Stable API for downstream OSes
 │   ├── OpenKernelUniversalAPI/      Always-available functions
 │   ├── nonuniversal_api_defs.*      Optional/subsystem functions
 │   ├── OpenKernelEnvironment/       Types and syscall declarations
-│   └── Information/                 API version metadata
+│   ├── Information/                 API version metadata
+│   └── Makefile                     Builds libopenkernel_api.a
 │
-├── OFS/                             Open File System (read/write, flat)
-├── FAT12/ FAT16/ FAT32/             FAT readers (read-only)
+├── FS/                              File systems
+│   ├── OFS/                         Open File System (read/write, flat)
+│   ├── tFS/                         RAM-backed temporary file system
+│   └── FATfs/
+│       ├── FATLib/                  Shared FAT core
+│       └── FAT12/ FAT16/ FAT32/     FAT readers/writers
+│
 ├── VFS/                             Single active-file-system switch
 │
-├── Makefile                         Build rules
+├── Makefile                         Build rules (release-package layout)
 ├── link.ld                          Linker script
 ├── install_pkg.sh                   Host setup (Linux)
 ├── notes.txt                        Bootstrapping instructions
@@ -67,17 +74,17 @@ OpenKernel/
 └── .github/workflows/               Release packaging and CodeQL
 ```
 
-Rough size distribution (C source plus headers, about 10,575 lines total):
+Rough size distribution (C source plus headers, about 11,772 lines total):
 
 | Area | Lines | Share |
 |---|---:|---:|
-| `Drivers/` | 4,673 | 44% |
-| `SystemLib/` | 1,957 | 19% |
-| `Kernel/` | 1,463 | 14% |
+| `Drivers/` | 4,673 | 40% |
+| `SystemLib/` | 1,960 | 17% |
+| `Kernel/` | 2,657 | 23% |
 | `KernelAPI/` | 349 | 3% |
-| File systems (`OFS`, `FAT*`, `tFS`, `VFS`) | 2,133 | 20% |
+| File systems (`FS/`, `VFS/`) | 2,133 | 18% |
 
-The largest single files are `FS/FATfs/FATLib/fatlib.c` (936 lines), `Drivers/Framebuffer/framebuffer.c` (685 lines) and `Kernel/KernelServices/SecurityChecker/security.c` (602 lines).
+The largest single files are `Kernel/KernelServices/VirtualMem/vmem.c` (1,153 lines), `FS/FATfs/FATLib/fatlib.c` (936 lines) and `Drivers/Framebuffer/framebuffer.c` (685 lines).
 
 ## 2. Include convention
 
@@ -87,7 +94,7 @@ Almost every file includes headers with an absolute-style path rooted at the pac
 #include <OpenKernel/SystemLib/Std/types.h>
 ```
 
-This works because the compiler is invoked with `-I .` from the directory that *contains* `OpenKernel/`. If you compile from inside the repository root you must use `-I ..` instead.
+This works because the compiler is invoked with `-I .` from the release-package directory that *contains* `OpenKernel/`. If you compile from inside the repository root, the include root has to be `-I ..` instead. The current `Makefile` uses `-I .`, which is one reason it only builds in the release-package layout.
 
 A handful of files (`vga.c`, `ahci.c`, `mouse.c`, `pci.c`, `ata.c`, `fat16.c`, `fat32.c`) mix in relative includes such as `"../../SystemLib/SystemIO/io.h"`. Both conventions coexist; be careful if you move files.
 
@@ -141,16 +148,17 @@ C_SRC   = OpenKernel/Drivers/Vga/vga.c \
 - `KernelAPI/nonuniversal_api_defs.c`
 - `KernelAPI/OpenKernelUniversalAPI/universal_api_defs.c`
 
-All paths are relative to the directory the `Makefile` lives in, and `CFLAGS` passes `-I .` so `#include <OpenKernel/...>` resolves. See [02 - Getting Started](02-getting-started.md) section 3 for what this means for the release package layout.
+All paths are relative to the directory the `Makefile` lives in, and `CFLAGS` passes `-I .` so `#include <OpenKernel/...>` resolves. Those paths therefore assume the release-package layout (a `Makefile` next to an `OpenKernel/` folder). In the git repository root the folder is the repository itself, so `make` fails with `No rule to make target 'build/OpenKernel/SystemLib/Memory/mem.lib'`. See [02 - Getting Started](02-getting-started.md) section 3.
 
 ### Build targets
 
 | Target | Action |
 |---|---|
-| `make` or `make all` | Compile all sources and link `build/os.bin`. |
-| `make iso` | Copy the kernel and `Boot/grub/grub.cfg` into `iso/`, run `grub-mkrescue`, create `disk.img` if missing. |
+| `make` or `make all` | Compile all sources and link `build/os.bin` (release-package layout only). |
+| `make iso` | Copy the kernel and `Boot/grub/grub.cfg` into `iso/`, run `grub-mkrescue`, create `disk.img` if missing. Fails because `Boot/grub/grub.cfg` does not exist in the repository. |
 | `make run` | Build the ISO and boot it in QEMU. |
 | `make clean` | Delete `build/`, `iso/`, and the ISO file. |
+| `make kernel_api` | Recurse into `KernelAPI/` and build `KernelAPI/build/libopenkernel_api.a`. |
 
 ## 4. The linker script (`link.ld`)
 

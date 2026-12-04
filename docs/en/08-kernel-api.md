@@ -167,9 +167,11 @@ Single-value calls follow the same "address of the argument" rule: the wrapper p
 
 ### 5.1 The API sources are not built
 
-Neither `KernelAPI/nonuniversal_api_defs.c` nor `KernelAPI/OpenKernelUniversalAPI/universal_api_defs.c` appears in the `C_SRC` list in the `Makefile`. Nothing else in the repository includes the API headers either. As it stands the layer is **neither compiled nor used**.
+Neither `KernelAPI/nonuniversal_api_defs.c` nor `KernelAPI/OpenKernelUniversalAPI/universal_api_defs.c` appears in the `C_SRC` list in the `Makefile`. Nothing else in the repository includes the API headers either. As it stands the layer is **not part of the kernel image**.
 
-To use it, add both files to `C_SRC` with the same path style as the rest of the list.
+`KernelAPI/` has its own `Makefile`, reachable through the top-level `make kernel_api` target, which builds `KernelAPI/build/libopenkernel_api.a`. That library is separate from `build/os.bin`; linking it into your kernel is your decision.
+
+To use the API sources in the kernel itself, add both files to `C_SRC` with the same `OpenKernel/...` path style as the rest of the list.
 
 ### 5.2 Scalar arguments were passed as addresses, then cast as values (fixed)
 

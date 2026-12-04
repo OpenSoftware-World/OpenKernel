@@ -4,14 +4,15 @@
 
 ---
 
-OpenKernel ships four file system implementations and one dispatch layer:
+OpenKernel ships five file system implementations and one dispatch layer:
 
 | Component | Path | Capabilities |
 |---|---|---|
-| OFS (Open File System) | `OFS/` | Create, read, write, delete, list |
-| FAT12 | `FAT12/` | Create, read, write, delete, list (root directory) |
-| FAT16 | `FAT16/` | Create, read, write, delete, list (root directory) |
-| FAT32 | `FAT32/` | Create, read, write, delete, list (root or any directory cluster) |
+| OFS (Open File System) | `FS/OFS/` | Create, read, write, delete, list |
+| tFS (tempFS) | `FS/tFS/` | RAM-backed create, read, write, delete, list; nothing persists |
+| FAT12 | `FS/FATfs/FAT12/` | Create, read, write, delete, list (root directory) |
+| FAT16 | `FS/FATfs/FAT16/` | Create, read, write, delete, list (root directory) |
+| FAT32 | `FS/FATfs/FAT32/` | Create, read, write, delete, list (root or any directory cluster) |
 | VFS | `VFS/` | Selects one active file system |
 
 The FAT drivers can write files but they do not format: there is no FAT formatter anywhere in the project, so the volume still has to be created with host tools such as `mkfs.fat`.
@@ -190,7 +191,30 @@ mcopy -i fatdisk.img myfile.txt ::
 
 Then attach it in QEMU and point `fat16_init(0)` at it.
 
-## 3. VFS - `VFS/vfs.c`
+## 3. tFS - temporary RAM file system
+
+`FS/tFS/` is a small RAM-backed file system with no disk dependency. It is intended for scratch data such as logs or buffers that a downstream OS wants to pass between subsystems.
+
+```c
+void     tfs_init(void);
+bool_t   tfs_create_file(const char* name, uint32_t size);
+bool_t   tfs_read_file(const char* name, uint8_t* buffer, uint32_t size);
+bool_t   tfs_write_file(const char* name, const uint8_t* data, uint32_t size);
+bool_t   tfs_delete_file(const char* name);
+void     tfs_list_files(void);
+uint32_t tfs_get_file_size(const char* name);
+```
+
+Storage is a fixed 64 KiB pool split into 512-byte blocks (`TFS_POOL_SIZE`, `TFS_BLOCK_COUNT`), with up to 64 files (`TFS_MAX_FILES`). `tfs_init()` zeroes the table and pool, links every block into a free list and prints a readiness message through the VGA layer. `tfs_create_file()` reserves a name and a zeroed block chain; `tfs_write_file()` creates the file when it does not exist, grows or truncates the chain, zeroes every block before copying, and returns `false` when the pool is exhausted. `tfs_read_file()` copies at most `min(file size, size)` bytes, so the caller's buffer size is respected.
+
+Limitations:
+
+- Everything lives in RAM: nothing survives a reboot, and the pool size is fixed at compile time.
+- Names are limited to 31 characters and the root has no directories.
+- There is no locking; concurrent access from interrupt context is not protected.
+- `tfs_init()` calls `vga_print_scr_nw()`, so the VGA driver must be initialised first if you want to see the message.
+
+## 4. VFS - `VFS/vfs.c`
 
 ### What it is
 
@@ -207,7 +231,7 @@ void vfs_write_file(const char* name, const uint8_t* data, uint32_t size);
 void vfs_delete_file(const char* name);
 ```
 
-`vfs_init()` stores the choice in a static `current_fs` and calls that file system's `*_init(0)` with a boot LBA of 0. From then on `vfs_list()` and `vfs_read_file()` switch on `current_fs` and forward to the selected implementation.
+`vfs_init()` stores the choice in a static `current_fs` and calls that file system's `*_init()` (with a boot LBA of 0 for the disk-backed ones, or `tfs_init()` for tFS). From then on the VFS functions switch on `current_fs` and forward to the selected implementation.
 
 ```c
 vfs_init(FAT16);
@@ -257,16 +281,17 @@ On a FAT volume the calls therefore reach `fat16_create_file()` and friends. The
 
 `vfs.c`, `vfs.h` and the FAT backends compile clean. `vfs_read_file()` still has no error return path: the return values of the underlying `fat*_read_file()` calls are discarded, and `ofs_read_file()` ignores `size` entirely (it has no length parameter).
 
-## 4. Choosing a file system
+## 5. Choosing a file system
 
 | You want | Use | Why |
 |---|---|---|
 | A small self-contained volume you format yourself | OFS | It formats a blank disk on first mount. Remember the fixed 4 KiB per-file slot and the missing buffer-length parameter on read. |
+| Scratch files that never touch a disk | tFS | RAM-only, persist until reboot, reinitialised by `tfs_init()`. |
 | Files bigger than 4 KiB, or an image built with host tools | FAT12/16/32 | Standard formats you can build with `mkfs.fat`; files are limited by the volume, not by a fixed slot. |
 | A single switch point for your OS code | VFS | Hides which file system is active, at the cost of flexibility. |
 | Subdirectories you can create through VFS | None of the above | OFS and tFS have no directories, and the FAT drivers only write into the root (FAT32 can *list* a subdirectory by cluster). |
 
-## 5. How the file systems reach storage
+## 6. How the file systems reach storage
 
 Every file system performs raw sector I/O through the ATA driver (`ata_sys_disk_read` / `ata_sys_disk_write`) on port `0x1F0`. Consequences:
 

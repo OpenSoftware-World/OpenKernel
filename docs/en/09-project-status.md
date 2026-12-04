@@ -10,26 +10,22 @@ Everything below was verified against the source tree. Where a claim is based on
 
 ## 1. Build verification results
 
-Test environment: `i686-elf-gcc` 14.2.0, `nasm` 2.16.01, `i686-elf-ld` (binutils) 2.42, flags `-m32 -ffreestanding -O2 -Wall -Wextra -I ..`, run over all 37 `.c` files.
+Test environment: `i686-elf-gcc` 14.2.0, `nasm` 2.16.01, `i686-elf-ld` (binutils) 2.42, flags `-m32 -ffreestanding -O2 -Wall -Wextra -I ..`, run over all 40 `.c` files.
 
 | Result | Count |
 |---|---:|
-| Pass syntax check (`-fsyntax-only`) | 37 |
+| Pass syntax check (`-fsyntax-only`) | 40 |
 | Fail syntax check | 0 |
-| Pass full compile (`-c`) | 37 |
+| Pass full compile (`-c`) | 40 |
 | Files that still emit warnings | 0 |
 
 Passing: every `.c` file in the repository.
 
-No file emits a warning any more. The earlier row claiming `SystemLib/KernelFunc/kernel_func.c` warns with `'kfunc_s' defined but not used` did not reproduce when re-run over this tree, so the claim is withdrawn rather than repeated.
+Link result in the **release-package layout** (`package/`, with the source tree at `package/OpenKernel/`): `i686-elf-ld -m elf_i386 -T link.ld <objects>` exits **0** and produces an 87,712-byte image. The only diagnostic is `warning: cannot find entry symbol _start` (see the blocker below). `make` in that layout exits **0** and produces `build/os.bin`.
 
-The four `cast from pointer to integer of different size` warnings that `SystemLib/SysCalls/syscall.c` used to emit are gone: the KernelAPI argument convention was fixed (see section 5, item 5), and the dispatcher now dereferences `arg` instead of casting it.
+The **git repository root** does not build with the current `Makefile`: `make` stops immediately with `No rule to make target 'build/OpenKernel/SystemLib/Memory/mem.lib'`. `ASM_SRC` and `C_SRC` still carry an `OpenKernel/` prefix that does not exist in the repository root, and `CFLAGS` uses `-I .` while headers are included as `<OpenKernel/...>`. All 40 files compile cleanly when invoked directly with `-I ..`, so the failure is a layout problem in the `Makefile`, not broken source.
 
-Link result: `i686-elf-ld -m elf_i386 -T link.ld <objects>` exits **0** and produces a 66 KiB image (66,936 bytes). The only diagnostic is `warning: cannot find entry symbol _start` (see blocker below).
-
-`make` exits **0** and produces `build/os.bin`.
-
-Note on the include root: every file includes headers as `<OpenKernel/...>`, and the repository root *is* the `OpenKernel` directory of its parent, so the include root has to be `-I ..`. Both the `Makefile` and the verification runs above use it; `-I .` from the repository root makes almost every file fail on missing includes.
+Note on the include root: every file includes headers as `<OpenKernel/...>`, and the repository root *is* the `OpenKernel` directory of its parent, so direct compilation from the repository root has to use `-I ..`. The release-package layout uses `-I .` because there the `Makefile` sits one level above `OpenKernel/`.
 
 ## 2. Build status
 
@@ -47,14 +43,20 @@ Consequences, in the order you hit them:
 
 This is the single thing standing between the repository and a runnable system.
 
-### Fixed (this revision) - Makefile paths
+### Current Makefile limitation - repository-root build fails
 
-Two separate defects made `make` fail in every layout:
+The `Makefile` is written for the release-package layout, not for the git repository root:
 
-1. Every `C_SRC` entry was prefixed `OpenKernel/` while the sources actually sit at the repository root (`OpenKernel/Drivers/...` does not exist; `OpenKernel/` *is* the repository). All prefixes are now gone.
-2. `CFLAGS` passed `-I .`, but headers are included as `<OpenKernel/...>`. Since the repository root is the `OpenKernel` directory of its parent, the include root has to be `-I ..`. It now is.
+1. Every `ASM_SRC` / `C_SRC` entry is prefixed `OpenKernel/`, but in the repository root the sources sit directly under `Drivers/`, `SystemLib/`, `FS/`, and so on. `OpenKernel/Drivers/...` does not exist there.
+2. `CFLAGS` passes `-I .`, while headers are included as `<OpenKernel/...>`. In the repository root the include root has to be `-I ..`.
 
-`make` now builds end to end from the repository root, exits 0, and produces `build/os.bin` (66 KiB). The only diagnostic left is `warning: cannot find entry symbol _start`, which is the missing entry point below.
+As a result, `make` from the repository root fails before compiling anything:
+
+```text
+make: *** No rule to make target 'build/OpenKernel/SystemLib/Memory/mem.lib', needed by 'build/os.bin'.  Stop.
+```
+
+The release-package layout (`package/Makefile` next to `package/OpenKernel/`) matches the `Makefile` and builds end to end, producing an 87,712-byte `build/os.bin` with only the missing `_start` warning. A `build/os.bin` left in a checkout from an earlier build does not prove the current tree builds from the repository root.
 
 ### Fixed - files that did not compile
 
@@ -99,7 +101,7 @@ Most of this section is compile-verified and logic-reviewed only. Where a row sa
 | Power off / reboot | `sysmng.c` compiles; the syscall wrappers now pass `"shutdown"` / `"reboot"` so the branch is reachable |
 | 4 GiB virtual address space, demand paging and swap | `vmem.c` compiles; **verified under QEMU**: demand-zero, MMIO mapping, swap-out/in integrity, re-init, legacy `paging_init()` |
 | OFS create/read/write/delete/list | `ofs.c` compiles; pointer arithmetic, superblock I/O and table persistence fixed |
-| Interrupt stubs and dispatch | `isr.asm` assembles with nasm, `interrupt.c` / `pic.c` compile. **Verified under QEMU**: IDT load, PIC remap, `#DE` and real `#GP` frames, PIT tick/EOI, and software-int dispatch all correct |
+| Interrupt stubs and dispatch | `isr.asm` assembles with nasm, `gdt.c` / `interrupt.c` / `pic.c` compile. **Verified under QEMU**: GDT load, IDT load, PIC remap, `#DE` and real `#GP` frames, PIT tick/EOI, and software-int dispatch all correct |
 | Panic handler | `panic.c` compiles. **Verified under QEMU**: `cli()` added this revision, a panic from task context now really freezes the system (no further timer-driven activity) |
 | SB16 direct DAC playback | `sb16.c` compiles, no DMA or IRQ |
 | KernelAPI wrappers | Both `.c` files compile, but are not in the build |
@@ -113,7 +115,7 @@ Most of this section is compile-verified and logic-reviewed only. Where a row sa
 | AHCI driver | Compiles clean with structure asserts and bounded timeouts; untested on hardware. Nothing calls `ahci_init()`, and it stays polled on purpose (see [06 - Drivers](06-drivers.md) section 8) |
 | Serial driver | Compiles clean, IRQ4 driven with TX/RX rings and a polled fallback. 16550 logic is correct and `make run` already passes `-serial stdio`, but it has never been run |
 | Security checker | Compiles clean, all seven checks real; never called, untested at runtime |
-| VFS | Five functions (`init`, `list`, `read`, `create`/`write`/`delete`), one global file system, no paths or handles; compiles but `boot_lba` is hard-coded to `0` |
+| VFS | Six functions (`init`, `list`, `read`, `create`/`write`/`delete`) over five backends (OFS, tFS, FAT12/16/32), one global file system, no paths or handles; compiles but `boot_lba` is hard-coded to `0` |
 | FAT12 / FAT16 / FAT32 | Read **and** write of root-directory files through the shared `FATLib/fatlib.c` core, 8.3 names only; all four files compile, geometry is validated, transfers are bounded. Never executed |
 | Task manager | Round-robin preemptive scheduler with a real `context_switch()`, `yield()`, `sleep()`, `block()`/`unblock()` and `task_exit()`; verified under QEMU (see section 7). Head removal was defective and is now fixed. |
 | KernelAPI | Argument convention, return values and the missing `sys_next_status` wrapper are fixed (see [08 - Kernel API](08-kernel-api.md) section 5); still not in the default build |
@@ -128,7 +130,7 @@ Most of this section is compile-verified and logic-reviewed only. Where a row sa
 |---|---|
 | Ethernet layer | 23 lines of logic, source MAC hard-coded to `0xAA` repeated six times, `ethernet_init()` declared but never defined, transmit always goes to the head of the device list |
 | `ata_sys_disk_init()` | Was an empty body; now hooks IRQ14 and clears nIEN, but nothing in the repository calls it yet |
-| `schedule()` / `yield()` | `context_switch()` assembly exists and is exercised at runtime; `task_create()` builds the initial frame and `task_start()` installs the boot context as the idle task. |
+| `schedule()` / `yield()` | The `context_switch()` assembly exists and works when started; `task_create()` builds the initial frame and `task_start()` installs the boot context as the idle task. Nothing in the repository calls `task_start()`, so the scheduler never runs by default. |
 | `qemu_io.h` | Never included by any file |
 | `openkernel_drivers_desc.h`, `openkernel_systemlib_desc.h` | Invalid C at file scope (assignments outside functions), never included, contain typos |
 | `heap_init()` | Defined but never called; `link.ld` already reserves a 1 MiB `.heap` section with `_heap_start` / `_heap_end` |
@@ -140,7 +142,6 @@ Most of this section is compile-verified and logic-reviewed only. Where a row sa
 - A per-CPU timer; IRQ0 is driven by the PIT, there is no APIC
 - A userspace syscall gate (`int 0x80`, `sysenter`, ring transitions)
 - `printf` or any varargs formatting
-- Free-list allocation with memory reclamation (a virtual-to-physical mapping API now exists in `vmem.c`)
 - Process isolation, ring-3 address spaces and SMP locks (the VM layer is single-CPU)
 - Directory support in OFS, subdirectory reads in FAT12/FAT16, and creating subdirectories through the FAT drivers
 - FAT formatting - the FAT drivers mount and write an existing volume, but nothing in the project writes a boot sector
@@ -162,7 +163,7 @@ The project README lists a feature checklist. Here is how it compares with the c
 | Keyboard driver | Partial - IRQ1 driven with a ring buffer, but there are no modifier keys and `kbd_init()` is never called |
 | File system (OFS) | Partial - OFS compiles and now persists its table; it still has no directories and no buffer-length parameter on read |
 | Project structure lists a `Boot/` folder | Inaccurate - there is no `Boot/` directory in the repository |
-| `make` then `make run` | Partial - `make` works; `make iso` needs a `Boot/grub/grub.cfg` that does not exist, and `make run` needs that image first |
+| `make` then `make run` | Partial - `make` works only in the release-package layout; from the repository root it fails on the `OpenKernel/`-prefixed paths. `make iso` also needs a `Boot/grub/grub.cfg` that does not exist, and `make run` needs that image first |
 
 ## 5. Known bugs worth fixing first
 
@@ -180,6 +181,7 @@ Ordered roughly by how much they block other work.
 10. **`ethernet_init()`** - declared, never defined. Harmless today because nothing calls it, but it is a link error waiting to happen. (`openkernel_nonuniversal_api_sys_next_status()` had the same problem and is now implemented on `SYSCALL_SYS_NEXT_STATUS`, 43.)
 11. **No GDT** - fixed: `Kernel/Components/InterruptServices/gdt.c` installs a flat five-descriptor GDT (null, ring-0 code/data, ring-3 code/data) and `interrupt_init()` loads it *before* the IDT, so the hard-coded `0x08`/`0x10` selectors now describe this kernel's own table instead of whatever the bootloader left behind. **Verified under QEMU**: `sgdt` reports the kernel's table (limit 39) before *and* after a real `#GP`, with exceptions and IRQs running on top of it.
 12. **No boot path, no in-repo tests, no CI** - there is still no `_start` and no test suite in the repository (see section 7 for the external harness used to verify this revision).
+13. **Repository-root `make` is broken** - the `Makefile` still expects the release-package layout. Either build the release ZIP or change the `OpenKernel/` prefixes and include root so the git checkout builds in place (section 2).
 
 ### Fixed in this revision
 
@@ -196,7 +198,7 @@ All eight were verified under QEMU after the change:
 | No GDT of our own - the IDT's hard-coded selectors only worked while the bootloader's table described the same segments | `sgdt` now reports the kernel's own table (limit 39, base inside `gdt.c`'s static array) with exceptions and IRQs running on top of it |
 | `get_char()` spun forever when called with interrupts off and an empty buffer | returns **0** immediately instead of hanging the caller |
 
-Also fixed: the Makefile path and `-I` defects (section 2), the missing error-code stubs for vectors 21, 29 and 30 (`isr21` now pushes only the vector, verified by disassembly), the stale comment in `pit_sleep_ms()`, and the stale rows in sections 1, 3 and 4 of this document.
+Also fixed: the missing error-code stubs for vectors 21, 29 and 30 (`isr21` now pushes only the vector, verified by disassembly), the stale comment in `pit_sleep_ms()`, and the stale rows in sections 1, 3 and 4 of this document. The repository-root `Makefile` layout problem described in section 2 is still open.
 
 ## 6. Recommended starting point
 
@@ -206,14 +208,14 @@ If your goal is to get a bootable image as quickly as possible:
 2. Write a `kernel_main()` that calls `vga_init()`, `pit_init(1000)`, `sti()`, and prints something.
 3. Wire `heap_init((uint32_t)_heap_start, _heap_end - _heap_start)` in `kernel_main()` before anything that allocates.
 4. Call `pci_init()` then `pci_dev_init()` to exercise the new BAR discovery path.
-5. Build with `make`, then `make iso` and `make run`.
+5. Build with `make` from the release-package layout, then `make iso` and `make run`. From the repository root, `make` currently fails (section 2).
 6. Add subsystems incrementally, checking the build after each one.
 
-The whole tree now compiles and links in one pass, so you no longer need to build a subset to make progress.
+All 40 sources compile in one pass and the release-package layout links; from the git checkout you still need to account for the `Makefile` layout problem.
 
 ## 7. Confidence notes
 
-- **Verified by running the compiler:** the 37/0 syntax split, the 37/0 object compile, zero files emitting warnings, the clean link, the `make` success, and the absence of `_start` / `kernel_main` / `Boot/`.
+- **Verified by running the compiler:** the 40/0 syntax split, the 40/0 object compile, zero files emitting warnings, the clean link in the release-package layout, the `make` failure at the repository root, the `make` success in the release-package layout, and the absence of `_start` / `kernel_main` / `Boot/`.
 - **Verified by execution (QEMU, this revision):** a throwaway multiboot image linked against this tree (its own `_start`, reporting through port 0xE9 so the reporter never depends on the code under test) exercised the interrupt and scheduler components directly. Passing: IDT load (`sidt`), the kernel's own GDT (`sgdt` limit 39), software-int dispatch before *and* after `interrupt_init()`, PIT tick and EOI continuity (100 ms wait → 100 ms measured; 300 ms sleep → exactly 300 ms), `#DE` and real `#GP` frames (faulting `eip` and `error_code` both correct), the heap allocator (block reuse, neighbour coalescing, double-free and `NULL` ignored), `get_char()` with interrupts off, `yield()`/`task_sleep()` round-robin, and serial TX. Failing before the fixes and passing after: `task_remove()` of the head node, `kernel_panic()` freezing the system, the pre-init handler registration, `int` to an error-code vector (83,439 dump lines → last test line 42, frame repaired and control returned), and the `get_char()` hang - each with its evidence in section 5.
 - **Verified by execution (earlier):** the KernelAPI dispatch path was run under `qemu-system-i386` using a throwaway multiboot test image with stubbed kernel functions. All 38 checks passed: every wrapper delivered its arguments to the matching stub unchanged, return values (`kmalloc`, `memset`, `memcpy`, `memcmp`, `strcmp`, `strncmp`, `strlen`, FAT reads, `get_char`) propagated, and invalid syscall ids still return `-1`.
 - **Verified by reading the source:** the OFS pointer arithmetic and table-persistence defects, the FAT boot-sector overruns, the `0xDEADBEEF` and `0xF0000000` constants (now replaced by BAR discovery), the `0x0E` drive-select word, the `task_sleep()` unit mismatch, and the syscall argument mismatch.

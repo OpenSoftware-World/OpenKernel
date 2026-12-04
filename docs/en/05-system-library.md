@@ -24,30 +24,30 @@ void  kfree(void* ptr);
 
 ### Heap allocation
 
-`heap_init()` records three file-static values: `heap_start`, `heap_end`, and `heap_current = start`.
-
-`kmalloc()` is a **bump allocator**:
+`heap_init()` arms the caller-supplied region as one large free block. Every block, allocated or free, carries an 8-byte header (`size` plus either a magic value or the free-list link). `kmalloc()` is a **first-fit allocator over an address-ordered free list**:
 
 1. Rejects sizes above `0xFFFFFFFC`, which would overflow the 4-byte alignment rounding and wrap to a small value that passes the bound check.
-2. Rounds the requested size up to a multiple of 4.
-3. Rejects a cursor that would wrap past the start of memory.
-4. Returns the current pointer and advances `heap_current` by the rounded size.
-5. Returns `NULL` if the request would reach or pass `heap_end`.
+2. Rounds the requested size up to a multiple of 4 (minimum payload 4 bytes).
+3. Walks the free list with interrupts disabled and takes the first block large enough.
+4. Splits the block when the remainder can still hold a header plus a minimum payload; otherwise it hands out the whole block.
+5. Marks the block with the `"HEAP"` magic and returns a pointer past the header.
+
+`kfree()` is real: it validates the pointer and magic, inserts the block back in address order, and merges it with the free block above and below. `NULL`, out-of-range and already-free pointers are ignored instead of corrupting the list.
 
 ```c
 heap_init(0x100000, 1024 * 1024);   /* 1 MiB heap */
 
 int* a = (int*)kmalloc(4);
 int* b = (int*)kmalloc(16);
+kfree(a);                           /* returned to the free list */
 ```
 
 ### Critical limitations
 
-- **`kfree()` does nothing.** Its entire body is `(void)ptr;`. Memory allocated with `kmalloc` is never reclaimed. Every allocation permanently consumes heap space.
-- There is no free list, no block headers, no coalescing, and no reuse.
-- Alignment is 4 bytes only. DMA-capable buffers (for example those the AHCI driver needs) are not guaranteed any stronger alignment.
-- **`heap_init()` is never called anywhere in the repository.** Before it runs, `heap_start`, `heap_end` and `heap_current` are all 0, so every `kmalloc()` fails the bound check and returns `NULL` - it does **not** hand out addresses starting at `0x0`. That is the safe outcome, but it means no dynamic allocation works today: `e1000_init()` in particular bails out on its first allocation.
-- The linker script reserves a 1 MiB `.heap` region with `_heap_start` and `_heap_end` symbols, but nothing connects them to `heap_init()` automatically.
+- **`heap_init()` is never called anywhere in the repository.** Before it runs, `free_list` is `NULL`, so every `kmalloc()` returns `NULL`. That is the safe outcome, but it means no dynamic allocation works today: `e1000_init()` in particular bails out on its first allocation.
+- The heap never grows. It is limited to the region you pass to `heap_init()`; the linker script's 1 MiB `.heap` section is not connected automatically.
+- Payloads are 4-byte aligned and the 8-byte header sits directly before each payload. DMA-capable buffers (for example those the AHCI driver requests through its own alignment helper) need stronger alignment checks.
+- The allocator is single-CPU and protects its state only by disabling interrupts. There is no SMP lock.
 
 ## 2. String functions - `SystemLib/Std/std.c`
 
@@ -151,38 +151,45 @@ typedef struct task {
     uint32_t stack_size;
     task_state_t state;     /* TASK_READY, TASK_RUNNING, TASK_BLOCKED, TASK_TERMINATED */
     struct task *next;
+    uint32_t wake_ms;       /* deadline used by task_sleep(), 0 = none */
 } task_t;
 
-void taskmng_init(void);
+void    taskmng_init(void);
 task_t* task_create(void (*entry)(void), uint32_t stack_size);
 void    task_destroy(task_t *task);
 void    task_add(task_t *task);
 void    task_remove(task_t *task);
+task_t* task_list_head(void);
 void    schedule(void);
 void    yield(void);
 task_t* task_current(void);
 void    task_sleep(uint32_t ms);
 void    task_block(void);
 void    task_unblock(task_t *task);
+void    task_start(void);
+void    task_exit(void);
 ```
 
-### Honest assessment: this is not a scheduler
+### What is implemented
 
-The data structures exist; the mechanism does not.
+This is a real round-robin task scheduler, although the repository never starts it:
 
-- **There is no context switch.** The `esp`, `ebp`, and `eip` fields are never saved or restored. The only assembly in the repository is `isr.asm`, which builds interrupt stubs; a context switch on x86 needs its own assembly and it does not exist.
-- `task_create()` sets `eip = (uint32_t)entry` and `esp = 0`. The `stack` buffer it allocates with `kmalloc()` is never used as a stack.
-- `schedule()` simply does `current = current->next;` on a circular list. It does not check `state`, so blocked and terminated tasks are still selected.
-- `yield()` calls `schedule()` and then calls `current->entry()` directly from the top. That *restarts* the task function rather than resuming it, producing nested and recursive execution instead of multitasking.
-- `task_block()` advances `current` but never runs the next task.
-- `task_sleep(uint32_t ms)` now calls `pit_sleep_ms(ms)`. It used to call `sleep(ms)` while `sleep()` takes **seconds**, which was wrong by a factor of 1000.
-- `task_create()` now rejects a `NULL` entry or a zero `stack_size`, and frees the task and returns `NULL` when the stack allocation fails.
-- `task_add()` refuses to insert a task that is already in the list and bounds its walk, so a corrupted link cannot hang the kernel. `task_remove()` used to compare `prev` with `cur` on the first pass, where they are always equal, so removing the head wiped the entire list; the test is now "is this list a single-element circle".
-- `task_destroy()` calls `kfree()`, which is a no-op, so stacks leak.
-- `task_list` and `current` are declared `static`; `SecurityChecker` reaches the list through the `task_list_head()` accessor added to `task.c`, so the globals stay private.
-- Nothing in the repository calls `taskmng_init()`, `task_create()`, `yield()`, or `schedule()`.
+- A `context_switch()` function written as inline assembly inside `task.c` (not in `isr.asm`) saves the outgoing stack pointer and resumes the incoming one. `task_create()` builds the initial register frame on the new task's stack, so the first switch enters a small trampoline that calls `entry()` and then `task_exit()`.
+- `task_start()` turns the current boot context into the idle task, registers a `scheduler_tick` handler on IRQ0 after `pit_init()`'s own handler, enables interrupts and drops into the idle loop. From then on the PIT can preempt the running task.
+- `schedule()` and `yield()` are both the cooperative path: they pick the next `TASK_READY` task and switch to it. `task_block()` marks the current task blocked; `task_sleep(ms)` sets a deadline and blocks until the IRQ0 handler wakes it; `task_exit()` marks it terminated and reschedules.
+- List walks are bounded by `TASK_WALK_LIMIT`, so a corrupted or non-circular link cannot spin forever. `task_remove()` handles removing the head of the circular list correctly, and refuses to remove the running task or the idle task.
+- `task_create()` rejects a `NULL` entry or a stack smaller than `TASK_MIN_STACK_SIZE` (1024 bytes) and frees the task if the stack allocation fails.
+- `task_destroy()` frees the stack and the task through `kfree()`, which now actually returns memory to the heap.
 
-Treat this module as a **skeleton you can build on**, not as working multitasking. Real preemption would require an IDT, a timer IRQ, and assembly context-switch code. The IDT and IRQ delivery now exist (`InterruptServices`), but no context-switch assembly does.
+### Limitations
+
+- **Nothing in the repository calls `taskmng_init()`, `task_start()`, `task_create()`, `yield()` or `schedule()`.** Without `task_start()` there is no current task, so `task_sleep()` falls back to `pit_sleep_ms()` and the scheduler stays dormant.
+- Preemption starts only after `task_start()`, and it depends on IRQ0 being enabled and not masked. During `cli` sections and before `pit_init()` the scheduler does not run.
+- The `eip` field is informational: the actual resume address lives on the saved stack. It is not used by `context_switch()`.
+- Single CPU only. There is no SMP affinity or per-CPU run queue, and the scheduler state is protected by disabling interrupts.
+- A blocked task with no event to wake it (other than `task_sleep`'s timer) stays blocked forever. There is no priority, no time slice accounting and no idle-task creation beyond the boot context.
+
+Treat `task_start()` as the boundary: before it the module is a set of data structures; after it, preemptive round-robin scheduling is active.
 
 ## 6. Type conversion - `SystemLib/TypeConversion/type_conv.c`
 
@@ -248,7 +255,7 @@ int syscall_handler(int id, void* arg);
 
 ### What it actually is
 
-A `switch` statement over 43 syscall numbers (0 to 42), mapping each number to a direct C function call. It is **an internal dispatch table, not a real syscall mechanism**:
+A `switch` statement over 44 syscall numbers (0 to 43), mapping each number to a direct C function call. It is **an internal dispatch table, not a real syscall mechanism**:
 
 - No `int 0x80` gate and no `sysenter` - the IDT itself exists now (`InterruptServices`), but no syscall vector is installed in it.
 - No privilege level transition; everything runs in kernel mode.
@@ -258,19 +265,21 @@ It still has value: it gives `KernelAPI/` a single indirection point, so syscall
 
 ### Argument passing
 
-Two conventions coexist:
+One convention is used throughout:
 
-1. **Struct arguments** - multi-value calls pass a pointer to a wrapper struct defined in `SystemLib/SysCalls/Structs/structs.h`, for example `vga_set_cursor_t`, `fat16_read_file_t`, `ofs_read_file_t`, `memset_t`, `strcmp_t`. These are handled correctly.
-2. **Scalar arguments** - the handler casts the pointer itself, as in `vga_set_bg_color((uint8_t)arg)` and `kmalloc((uint32_t)arg)`, while the `KernelAPI` wrappers pass the *address* of the value (`syscall(4, &color)`). Both sides cannot be right; as written, these calls operate on truncated addresses.
+1. **Scalar argument** - `arg` points to the value, for example `syscall(SYSCALL_SET_BG_COLOR, &color)`; the handler dereferences it with `*(uint8_t*)arg`.
+2. **Pointer argument** - `arg` points to the pointer, for example `syscall(SYSCALL_PRINT, &string)`; the handler reads `*(const char**)arg`.
+3. **Multi-field call** - `arg` points to a wrapper struct from `SystemLib/SysCalls/Structs/structs.h`, for example `vga_set_cursor_t`, `fat16_read_file_t`, `ofs_read_file_t`, `memset_t`, `strcmp_t`.
+4. **No argument** - `arg` is `NULL`; calls that require an argument return `-1` when it is missing.
 
 ### Return values
 
-Almost every case ends with `return 0;` regardless of what the underlying function returned. As a result:
+Value-returning calls now propagate the underlying result instead of discarding it:
 
-- `SYSCALL_KMALLOC` calls `kmalloc()` and discards the pointer, returning 0.
-- `SYSCALL_STRLEN`, `SYSCALL_STRCMP`, `SYSCALL_MEMCMP`, and `SYSCALL_GET_CHR` all discard their results, so the caller can never learn the answer.
-
-The struct-based calls are the reliable half of this interface.
+- `SYSCALL_KMALLOC` returns the `kmalloc()` pointer as an `int` (valid because this is a 32-bit target).
+- `SYSCALL_STRLEN`, `SYSCALL_STRCMP`, `SYSCALL_STRNCMP`, `SYSCALL_MEMCMP` and `SYSCALL_GET_CHR` return the real answer.
+- The FAT12/16/32 read cases return the backend result.
+- Calls with no meaningful result return `0`; an unknown id or a missing required argument returns `-1`.
 
 ### Compile status
 

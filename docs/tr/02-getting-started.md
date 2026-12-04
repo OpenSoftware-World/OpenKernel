@@ -64,9 +64,9 @@ Herhangi bir şey kurmadan araçları istediğiniz zaman yeniden denetlemek içi
 
 ## 3. İki dizin düzenini anlamak
 
-Bu, projenin en çok kafa karıştıran bölümüdür, bu yüzden dikkatli okuyun.
+Bu, projenin en çok kafa karıştıran bölümüdür, bu yüzden dikkatli okuyun. Derleme bir düzende çalışır, diğerinde başarısız olur.
 
-### Düzen A - git deposu (klonladığınız şey) - Makefile'ın şu anda hedeflediği düzen
+### Düzen A - git deposu (klonladığınız şey) - bugün derlenmiyor
 
 ```
 OpenKernel/          <- repository root, Makefile lives here
@@ -78,21 +78,24 @@ OpenKernel/          <- repository root, Makefile lives here
 ├── Kernel/
 ├── Drivers/
 ├── SystemLib/
+├── FS/
 ├── ...
 ```
 
-Bu düzen içinde, `Makefile`'daki `C_SRC` değişkenindeki her yol `OpenKernel/` ile başlar, örneğin `OpenKernel/Drivers/Vga/vga.c`. Makefile zaten `OpenKernel` klasörünün *içinde* olduğundan bu yol çözümlenmez. Burada `make` çalıştırmak şu hatayla başarısız olur:
+`Makefile` Düzen B için yazılmıştır: `ASM_SRC` ve `C_SRC` içindeki her kayıt `OpenKernel/` ile başlar, örneğin `OpenKernel/Drivers/Vga/vga.c`. Depo kökü *kendisi* `OpenKernel` klasörü olduğu için bu yol burada mevcut değildir. `CFLAGS` ayrıca `-I .` geçirir, oysa her başlık `<OpenKernel/...>` biçiminde include edilir; bu nedenle include kökü de çözümlenmez.
 
-```bash
-make          # produces build/os.bin
+Bu düzende `make` çalıştırmak hemen başarısız olur:
+
+```text
+make: *** No rule to make target 'build/OpenKernel/SystemLib/Memory/mem.lib', needed by 'build/os.bin'.  Stop.
 ```
 
-Bu düzen baştan sona derlenir. Kalan tek bağlantı uyarısı `cannot find entry symbol _start`'dir; çünkü depo hiçbir önyükleme kodu içermez.
+Bir çalışma kopyasında bulunan `build/` dizini ve `build/os.bin`, önceki bir derlemeden kalan artıklardır; mevcut `Makefile` ile bu dizinden yeniden üretilemezler.
 
-### Düzen B - sürüm paketi - şu anda derlenmiyor
+### Düzen B - sürüm paketi - Makefile'ın beklediği düzen
 
 ```
-project/                     <- you would run make here
+project/                     <- you run make here
 ├── Makefile
 ├── link.ld
 ├── notes.txt
@@ -101,19 +104,20 @@ project/                     <- you would run make here
     ├── Kernel/
     ├── Drivers/
     ├── SystemLib/
+    ├── FS/
     └── ...
 ```
 
-`.github/workflows/release.yml` hâlâ tam olarak bu ZIP'i üretir: `Makefile`'ı bir `OpenKernel/` klasörünün yanına kopyalar; bu, önekli `C_SRC` yollarının ve `-I .`'ın varsayıdığı düzendi.
+`.github/workflows/release.yml` tam olarak bu ZIP'i üretir: `Makefile`'ı bir `OpenKernel/` klasörünün yanına kopyalar. Bu düzende önekli `C_SRC` yolları ve `-I .` çözümlenir ve `make` baştan sona derler:
 
-**Güncel `Makefile` artık bu düzene uymuyor.** İki şey bozulur:
+```bash
+cd project
+make          # build/os.bin üretir
+```
 
-- `C_SRC` yollarında `OpenKernel/` öneki yoktur; bu nedenle `project/`'e göreli olarak `OpenKernel/Drivers/Vga/vga.c` dosyası yoktur.
-- Include yolu `-I .`'dır ve `project/`'in kendisi yerine `project/` dışını gösterir.
+Kalan tek bağlantı tanısı `warning: cannot find entry symbol _start` uyarısıdır; çünkü depo önyükleme kodu içermez. Ortaya çıkan görüntü yaklaşık 86 KiB'tir.
 
-Sürüm paketini derlemek için `project/OpenKernel/` içinden `make` çalıştırın veya önekli yolları ve `-I .`'ı geri getirin. Her iki düzeni aynı anda desteklemek, `Makefile`'ın hangi düzende olduğunu algılamasını gerektirir (örneğin `VPATH := OpenKernel` artı koşullu bir include dizini); bu yapılmamıştır.
-
-**Düzen B'yi elde etme:** GitHub Releases sayfasından bir sürüm ZIP'i indirin veya `.github/workflows/release.yml` yaptığı gibi kendiniz derleyin:
+**Düzen B'yi elde etme:** GitHub Releases sayfasından bir sürüm ZIP'i indirin veya `.github/workflows/release.yml` yaptığı gibi kendiniz oluşturun:
 
 ```bash
 mkdir -p package/OpenKernel
@@ -126,7 +130,9 @@ cp Makefile link.ld notes.txt install_pkg.sh package/
 
 Ardından `package/` içinden `make` çalıştırın.
 
-> Düzen B'de bile derleme bugün tam olarak başarılı olamıyor. Düzenden bağımsız olarak iki `C_SRC` yolu hatalıdır ve 31 C dosyasının 11'inde derleme hataları vardır. Bkz. [09 - Proje Durumu](09-project-status.md).
+> Git deposunun yerinde derlenmesi için `Makefile` içindeki `ASM_SRC` ve `C_SRC` öneklerinin kaldırılması ve include kökünün `-I ..` yapılması gerekir. Bu değişiklik yapılmamıştır; ayrıca `PRINCIPLES.md`, `CFLAGS` değişkeninin gelişigüzel değiştirilmemesini ister.
+
+> Düzen B'de bile `make iso`, `Boot/grub/grub.cfg` dosyasını kopyalamaya çalıştığı ve depoda `Boot/` dizini bulunmadığı için başarısız olur. Bkz. [09 - Proje Durumu](09-project-status.md).
 
 ## 4. Kendi işletim sisteminizi baştan kurma
 
@@ -139,7 +145,7 @@ Ardından `package/` içinden `make` çalıştırın.
 - `link.ld`'de bildirilen `ENTRY(_start)` sembolünü izleyerek assembly ile ham bir önyükleyici yazın.
 - GRUB'un çekirdeği doğrudan yüklemesi için bir GRUB multiboot başlığı yazın.
 
-Asgari bir multiboot giriş noktası şöyledir (bu, bu depodan alınmış bir kod değil, bir kalıptır - depo hiçbir assembly içermez):
+Asgari bir multiboot giriş noktası şöyledir (bu, bu depodan alınmış bir kod değil, bir kalıptır - depoda yalnızca `isr.asm` içindeki kesme stub'ları vardır, önyükleme kodu yoktur):
 
 ```nasm
 ; boot.asm
@@ -191,7 +197,7 @@ Makefile, bunu `nasm -f elf32` ile `build/Boot/boot.o` dosyasına çevirir.
 #include <OpenKernel/SystemLib/Memory/mem.h>
 #include <OpenKernel/Drivers/Keyboard/keyboard.h>
 #include <OpenKernel/VFS/vfs.h>
-#include <OpenKernel/OFS/ofs.h>
+#include <OpenKernel/FS/OFS/ofs.h>
 
 void kernel_main(void)
 {
@@ -230,11 +236,15 @@ menuentry "My OS" {
 
 ### Adım 6 - Derleyin ve çalıştırın
 
+Bunları sürüm paketi düzeninden çalıştırın (bkz. bölüm 3); git deposunun kökünden `make` hiçbir şey derlemeden başarısız olur.
+
 ```bash
 make        # compile and link -> build/os.bin
 make iso    # build ISO -> your_os.iso, create disk.img if missing
 make run    # boot it in QEMU
 ```
+
+`make iso`, 5. adımdaki `Boot/grub/grub.cfg` dosyasına ihtiyaç duyar. O dosya yoksa `grub-mkrescue` çalışmadan önce `cp` başarısız olur.
 
 `make run` şunu yürütür:
 

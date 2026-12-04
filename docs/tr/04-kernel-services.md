@@ -251,7 +251,7 @@ QEMU üzerinde doğrulanan senaryolar: isteğe bağlı sıfır sayfalar, fizikse
 
 ## 5. Güvenlik denetleyicisi - `Kernel/KernelServices/SecurityChecker/security.c`
 
-Dahili olarak PSC (OpenKernel Security Checker) olarak adlandırılan bir öz denetim (self-test) çerçevesidir. 602 satır; projedeki en büyük dosya.
+Dahili olarak PSC (OpenKernel Security Checker) olarak adlandırılan bir öz denetim (self-test) çerçevesidir. 602 satır; projenin en büyük dosyalarından biridir (en büyüğü 1.153 satırlık `vmem.c` dosyasıdır).
 
 ### Tipler
 
@@ -303,11 +303,12 @@ typedef struct {
 
 ## 6. Kesme hizmeti - `Kernel/Components/InterruptServices/`
 
-Projedeki ilk kesme işleme kodu: iki C modülü ve NASM giriş stub'ları; tümü Makefile'da listelenmiştir (`ASM_SRC` / `C_SRC`).
+Projedeki kesme işleme kodu: üç C modülü ve NASM giriş stub'ları; tümü Makefile'da listelenmiştir (`ASM_SRC` / `C_SRC`).
 
 | Dosya | Amaç |
 |---|---|
-| `interrupt.c` / `interrupt.h` | IDT oluşturma, işleyici kayıt listesi ve C dağıtım yolu |
+| `gdt.c` / `gdt.h` | Düz GDT: null, ring-0 kod/veri, ring-3 kod/veri |
+| `interrupt.c` / `interrupt.h` | GDT kurulumu, IDT oluşturma, işleyici kayıt listesi ve C dağıtım yolu |
 | `pic.c` / `pic.h` | 8259A başlatma (vektör 32-47'ye yeniden eşleme), maskeleme ve EOI |
 | `isr.asm` | 32 istisna ve 16 IRQ vektörü için giriş stub'ları (`%rep` ile üretilir) artı paylaşılan `isr_common` kuyruğu |
 
@@ -315,7 +316,7 @@ Projedeki ilk kesme işleme kodu: iki C modülü ve NASM giriş stub'ları; tüm
 
 | İşlev | Amaç |
 |---|---|
-| `interrupt_init(void)` | Kapıları 0-47 kurar, `pic_init()` çalıştırır, işleyici kayıt listesini sıfırlar ve IDTR'yi `lidt` ile yükler. Ardından IRQ hatları maskelemede kalır. Bir sürücü işleyici kaydetmeden önce çalıştırılmalıdır. |
+| `interrupt_init(void)` | Düz bir GDT kurar (`gdt_init()`, beş tanımlayıcı: null, ring-0 kod/veri, ring-3 kod/veri), kapıları 0-47 kurar, `pic_init()` çalıştırır, işleyici kayıt listesini başlatır ve IDTR'yi `lidt` ile yükler. Ardından IRQ hatları maskelemede kalır. Bir sürücü işleyici kaydetmeden önce çalıştırılmalıdır. |
 | `interrupt_register_handler(vector, handler)` | Bir C işleyicisini bir istisna (0-31) veya IRQ vektörüne (32-47) ekler. Vektörler, işleyicilerden oluşan bir *liste* tutar (sabit 32 düğümlü bir havuzdan, kesme bağlamında tahsis yoktur); böylece bir PCI IRQ hattını paylaşan tüm cihazlar dinleyebilir; aynı işlevi iki kez kaydetmek gereksiz bir işlemdir (no-op). |
 | `interrupt_dispatch(registers_t*)` | `isr.asm` tarafından çağrılır. İstisnalar işleyicilerini çalıştırır veya `kernel_panic()` çağırır; IRQ'larda kayıtlı her işleyici kayıt sırasıyla çalışır, ardından her iki durumda da EOI gönderilir. |
 | `pic_init(void)` | ICW1-ICW4 sırası: IRQ0-15 vektör 32-47'ye eşlenir, ardından tüm hatlar maskelemeye alınır. |
@@ -328,7 +329,7 @@ Projedeki ilk kesme işleme kodu: iki C modülü ve NASM giriş stub'ları; tüm
 
 ### Yapmadıkları
 
-- **Kendi GDT'si yoktur.** Kapılar, multiboot yükleyicisinin CS'de ne bıraktıysa o olan `0x08` seçicisini kullanır; depoda GDT kodu yoktur.
+- **Kendi düz GDT'si vardır.** `interrupt_init()`, IDT'yi yüklemeden önce `gdt_init()` çağırır; böylece kapıların kullandığı sabit `0x08`/`0x10` seçicileri çekirdeğin kendi tablosunu tanımlar. GDT null, ring-0 kod/veri ve ring-3 kod/veri tanımlayıcılarını içerir; ancak TSS yoktur ve ring 3'e giren bir kod yoktur.
 - **Varsayılan olarak hiçbir şey işleyici kaydetmez.** İşlenmeyen bir istisna, vektör mnemonic'i ile panik yapar; işleyicisi olmayan bir IRQ yalnızca onaylanır (denetleyicinin çalışmaya devam etmesi için EOI yine de gönderilir). Kayıt olan sürücüler: PIT (IRQ0), Klavye (IRQ1), Seri port (IRQ4), ATA (IRQ14), Fare (IRQ12), e1000 / RTL8139 (kendi PCI hattı).
 - **Tüm IRQ hatları başlangıçta maskeleme durumundadır** - bir sürücü, istediği hat için `pic_clear_mask()` çağırmalıdır.
 - İşleyici kaydını *kaldırma* yoktur: bir kez bir vektörün listesine eklendikten sonra bir işleyici orada kalır (hattı maskelemek, bir sürücünün onu durdurma yoludur; `pit_stop()`, `kbd_close()` ve `mouse_close()` yaptığı da budur).

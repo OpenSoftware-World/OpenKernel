@@ -24,30 +24,30 @@ void  kfree(void* ptr);
 
 ### Heap tahsisi
 
-`heap_init()`, dosya-statik üç değer kaydeder: `heap_start`, `heap_end` ve `heap_current = start`.
-
-`kmalloc()` bir **bump allocator** tekniğini kullanır:
+`heap_init()`, çağıranın verdiği bölgeyi tek bir büyük serbest blok olarak hazırlar. Tahsis edilmiş ya da serbest olsun her blok, 8 baytlık bir başlık taşır (`size` ile birlikte ya sihirli bir değer ya da serbest liste bağlantısı). `kmalloc()` **adres sıralı serbest liste üzerinde first-fit (ilk uyan) bir ayırıcıdır**:
 
 1. `0xFFFFFFFC` üzeri boyutları reddeder; bu boyutlar 4 baytlık hizalama yuvarlamasında taşarak sınır kontrolünden geçen küçük bir değere sarılır (wrap).
-2. İstenen boyutu yukarı yuvarlayarak 4'ün katına çevirir.
-3. Belleğin başını aşacak şekilde sarılacak imleci reddeder.
-4. Güncel işaretçiyi döndürür ve `heap_current`'i yuvarlanmış boyut kadar ileri taşır.
-5. İstek `heap_end`'e ulaşıp geçecekse `NULL` döndürür.
+2. İstenen boyutu yukarı yuvarlayarak 4'ün katına çevirir (en az 4 bayt gövde).
+3. Kesmeler kapalıyken serbest listeyi dolaşıp yeterince büyük ilk bloğu alır.
+4. Kalan kısım bir başlık ve en az gövde boyutunu tutabiliyorsa bloğu böler; aksi halde bloğun tamamını verir.
+5. Bloğu `"HEAP"` sihirli değeriyle işaretler ve başlığın hemen sonrasındaki işaretçiyi döndürür.
+
+`kfree()` gerçektir: işaretçiyi ve sihirli değeri doğrular, bloğu adres sırasına göre yeniden yerleştirir ve üstündeki ve altındaki serbest bloklarla birleştirir. `NULL`, aralık dışı ve zaten serbest olan işaretçiler liste bozulmak yerine yok sayılır.
 
 ```c
 heap_init(0x100000, 1024 * 1024);   /* 1 MiB heap */
 
 int* a = (int*)kmalloc(4);
 int* b = (int*)kmalloc(16);
+kfree(a);                           /* serbest listeye geri döner */
 ```
 
 ### Kritik sınırlamalar
 
-- **`kfree()` hiçbir şey yapmaz.** Gövdesinin tamamı `(void)ptr;` satırıdır. `kmalloc` ile ayrılan bellek asla geri kazanılmaz. Her tahsis kalıcı olarak heap alanını tüketir.
-- Serbest liste yok, blok başlığı yok, birleştirme (coalescing) yok ve yeniden kullanım yok.
-- Hizalama yalnızca 4 bayttır. DMA yetenekli tamponlar (örneğin AHCI sürücüsünün ihtiyaç duyduğu tamponlar) daha güçlü bir hizalama garantisi almaz.
-- **`heap_init()` depoda hiçbir yerde çağrılmaz.** Çalışmadan önce `heap_start`, `heap_end` ve `heap_current`'in tamamı 0'dır; bu yüzden her `kmalloc()` sınır kontrolünde başarısız olur ve `NULL` döndürür - `0x0`'dan başlayan adresler **vermez**. Bu güvenli bir sonuçtur, ancak bugün hiçbir dinamik tahsisin çalışmaması anlamına gelir: özellikle `e1000_init()` ilk tahsisinde vazgeçer.
-- Bağlama betiği, `_heap_start` ve `_heap_end` sembolleriyle 1 MiB'lik bir `.heap` bölgesi ayırır; ancak bunları `heap_init()`'e hiçbir şey otomatik olarak bağlamaz.
+- **`heap_init()` depoda hiçbir yerde çağrılmaz.** Çalışmadan önce `free_list` `NULL`'dır; bu yüzden her `kmalloc()` `NULL` döndürür. Bu güvenli bir sonuçtur, ancak bugün hiçbir dinamik tahsisin çalışmaması anlamına gelir: özellikle `e1000_init()` ilk tahsisinde vazgeçer.
+- Heap hiç büyümez. `heap_init()`'e verdiğiniz bölgeyle sınırlıdır; bağlama betiğinin 1 MiB'lik `.heap` bölümü otomatik olarak bağlanmaz.
+- Gövdeler 4 bayt hizalıdır ve 8 baytlık başlık her gövdenin hemen önünde durur. DMA yetenekli tamponlar (örneğin AHCI sürücüsünün kendi hizalama yardımcısıyla istediği tamponlar) daha güçlü hizalama denetimi gerektirir.
+- Ayırıcı tek CPU içindir ve durumunu yalnızca kesmeleri kapatarak korur. SMP kilidi yoktur.
 
 ## 2. Dizge işlevleri - `SystemLib/Std/std.c`
 
@@ -151,38 +151,45 @@ typedef struct task {
     uint32_t stack_size;
     task_state_t state;     /* TASK_READY, TASK_RUNNING, TASK_BLOCKED, TASK_TERMINATED */
     struct task *next;
+    uint32_t wake_ms;       /* task_sleep() tarafından kullanılan son tarih, 0 = yok */
 } task_t;
 
-void taskmng_init(void);
+void    taskmng_init(void);
 task_t* task_create(void (*entry)(void), uint32_t stack_size);
 void    task_destroy(task_t *task);
 void    task_add(task_t *task);
 void    task_remove(task_t *task);
+task_t* task_list_head(void);
 void    schedule(void);
 void    yield(void);
 task_t* task_current(void);
 void    task_sleep(uint32_t ms);
 void    task_block(void);
 void    task_unblock(task_t *task);
+void    task_start(void);
+void    task_exit(void);
 ```
 
-### Dürüst değerlendirme: bu bir zamanlayıcı değildir
+### Neyin uygulandığı
 
-Veri yapıları mevcut; mekanizma mevcut değil.
+Bu gerçek bir round-robin görev zamanlayıcısıdır, ancak depo onu hiç başlatmaz:
 
-- **Bağlam değişimi (context switch) yoktur.** `esp`, `ebp` ve `eip` alanları asla kaydedilmez veya geri yüklenmez. Depodaki tek assembler kodu, kesme stub'ları oluşturan `isr.asm` dosyasıdır; x86 üzerinde bir bağlam değişiminin kendi assembler koduna ihtiyacı vardır ve bu kod mevcut değildir.
-- `task_create()`, `eip = (uint32_t)entry` ve `esp = 0` değerlerini ayarlar. `kmalloc()` ile ayrılan `stack` tamponu asla bir yığın olarak kullanılmaz.
-- `schedule()`, dairesel bir liste üzerinde basitçe `current = current->next;` yapar. `state`'i kontrol etmez; bu yüzden engellenmiş ve sonlandırılmış görevler de seçilir.
-- `yield()`, `schedule()`'ı çağırır ve ardından `current->entry()`'yi doğrudan baştan çağırır. Bu, görev işlevini kaldığı yerden sürdürmek yerine *yeniden başlatır*; çoklu görev yerine iç içe ve özyinelemeli yürütme üretir.
-- `task_block()`, `current`'i ileri taşır ama bir sonraki görevi asla çalıştırmaz.
-- `task_sleep(uint32_t ms)` artık `pit_sleep_ms(ms)` çağırır. Daha önce `sleep(ms)` çağırıyordu; oysa `sleep()` **saniye** alır ve bu 1000 kat yanlıştı.
-- `task_create()` artık `NULL` bir giriş noktasını veya sıfır `stack_size` değerini reddeder ve yığın tahsisi başarısız olduğunda görevi serbest bırakıp `NULL` döndürür.
-- `task_add()`, listede zaten bulunan bir görevi eklemeyi reddeder ve yürüyüşünü sınırlar; böylece bozuk bir bağlantı çekirdeği askıya alamaz. `task_remove()` daha önce ilk geçişte `prev`'i `cur` ile karşılaştırıyordu; burada her zaman eşit olduklarından başı silmek tüm listeyi siliyordu; test artık "bu liste tek öğeli bir daire mi" şeklindedir.
-- `task_destroy()`, işlevsiz olan `kfree()`'yi çağırır; bu yüzden yığınlar sızar.
-- `task_list` ve `current` `static` olarak bildirilmiştir; `SecurityChecker`, `task.c`'ye eklenen `task_list_head()` erişim işlevi üzerinden listeye ulaşır; böylece genel değişkenler gizli kalır.
-- Depoda `taskmng_init()`, `task_create()`, `yield()` veya `schedule()`'ı çağıran hiçbir şey yoktur.
+- `task.c` içinde (depodaki tek diğer assembly olan `isr.asm`'de değil) inline assembly ile yazılmış bir `context_switch()` işlevi, giden yığın işaretçisini kaydeder ve geleni sürdürür. `task_create()` yeni görevin yığını üzerinde başlangıç kayıt çerçevesini kurar; böylece ilk geçiş, `entry()`'yi çağırıp ardından `task_exit()`'e giren küçük bir trampoline'e girer.
+- `task_start()`, geçerli önyükleme bağlamını idle görevine dönüştürür, `pit_init()`'in kendi işleyicisinden sonra IRQ0'a bir `scheduler_tick` işleyicisi kaydeder, kesmeleri etkinleştirir ve idle döngüsüne girer. Bundan sonra PIT çalışan görevi önceliklendirebilir (preempt).
+- `schedule()` ve `yield()` işbirlikçi (cooperative) yoldur: bir sonraki `TASK_READY` görevi seçip ona geçer. `task_block()` geçerli görevi bloke olarak işaretler; `task_sleep(ms)` bir son tarih belirleyip IRQ0 işleyicisi onu uyandırana kadar bloke eder; `task_exit()` görevi sonlanmış olarak işaretleyip yeniden zamanlar.
+- Liste yürüyüşleri `TASK_WALK_LIMIT` ile sınırlıdır; böylece bozuk ya da dairesel olmayan bir bağlantı sonsuza kadar dönemez. `task_remove()` dairesel listenin başını doğru şekilde kaldırır ve çalışan görevi veya idle görevini kaldırmayı reddeder.
+- `task_create()`, `NULL` bir giriş noktasını veya `TASK_MIN_STACK_SIZE` (1024 bayt) altındaki bir yığını reddeder ve yığın tahsisi başarısız olduğunda görevi serbest bırakır.
+- `task_destroy()`, yığını ve görevi artık belleği gerçekten heap'e geri veren `kfree()` üzerinden serbest bırakır.
 
-Bu modülü çalışan çoklu görev olarak değil, **üzerine inşa edebileceğiniz bir iskelet** olarak ele alın. Gerçek önceliklendirme bir IDT, bir zamanlayıcı IRQ'su ve assembler bağlam değişimi kodu gerektirir. IDT ve IRQ teslimi artık mevcuttur (`InterruptServices`), ancak bağlam değişimi assembler kodu mevcut değildir.
+### Sınırlamalar
+
+- **Depoda `taskmng_init()`, `task_start()`, `task_create()`, `yield()` veya `schedule()`'ı çağıran hiçbir şey yoktur.** `task_start()` olmadan geçerli bir görev yoktur; bu yüzden `task_sleep()` `pit_sleep_ms()`'e geri döner ve zamanlayıcı uykuda kalır.
+- Önceliklendirme yalnızca `task_start()` sonrasında başlar ve IRQ0'ın etkin ve maskelenmemiş olmasına bağlıdır. `cli` bölümlerinde ve `pit_init()` öncesinde zamanlayıcı çalışmaz.
+- `eip` alanı bilgilendiricidir: gerçek devam adresi kaydedilmiş yığında bulunur. `context_switch()` tarafından kullanılmaz.
+- Yalnızca tek CPU. SMP yakınlığı ya da CPU başına çalışma kuyruğu yoktur ve zamanlayıcı durumu kesmeler kapatılarak korunur.
+- Uyandıracak bir olayı olmayan bloke bir görev (`task_sleep` zamanlayıcısı dışında) sonsuza kadar bloke kalır. Öncelik, zaman dilimi muhasebesi ve önyükleme bağlamı dışında idle görev oluşturma yoktur.
+
+`task_start()`'i sınır olarak alın: ondan önce modül bir veri yapıları kümesidir; ondan sonra öncelikli round-robin zamanlama etkindir.
 
 ## 6. Tür dönüştürme - `SystemLib/TypeConversion/type_conv.c`
 
@@ -248,7 +255,7 @@ int syscall_handler(int id, void* arg);
 
 ### Gerçekte nedir
 
-43 syscall numarasına (0'dan 42'ye) sahip bir `switch` ifadesi; her numarayı doğrudan bir C işlevi çağrısına eşler. Bu **dahili bir dağıtım tablosu, gerçek bir syscall mekanizması değildir**:
+44 syscall numarasına (0'dan 43'e) sahip bir `switch` ifadesi; her numarayı doğrudan bir C işlevi çağrısına eşler. Bu **dahili bir dağıtım tablosu, gerçek bir syscall mekanizması değildir**:
 
 - `int 0x80` kapısı yok ve `sysenter` yok - IDT'nin kendisi artık mevcuttur (`InterruptServices`), ancak içine hiçbir syscall vektörü kurulmamıştır.
 - Ayrıcalık seviyesi geçişi yok; her şey çekirdek modunda çalışır.
@@ -258,19 +265,21 @@ Yine de bir değeri vardır: `KernelAPI/`'ye tek bir dolaylı geçiş noktası v
 
 ### Argüman geçirme
 
-İki kural bir arada var olur:
+Tek bir kural kullanılır:
 
-1. **`struct` argümanları** - çok değerli çağrılar, `SystemLib/SysCalls/Structs/structs.h` içinde tanımlanan bir sarmalayıcı `struct` işaretçisi geçirir; örneğin `vga_set_cursor_t`, `fat16_read_file_t`, `ofs_read_file_t`, `memset_t`, `strcmp_t`. Bunlar doğru şekilde işlenir.
-2. **Skaler argümanlar** - işleyici işaretçiyi kendisi dönüştürür; örneğin `vga_set_bg_color((uint8_t)arg)` ve `kmalloc((uint32_t)arg)`; o sırada `KernelAPI` sarmalayıcıları değerin *adresini* geçirir (`syscall(4, &color)`). İki tarafın da doğru olması mümkün değildir; yazıldığı gibi bu çağrılar kırpılmış adresler üzerinde çalışır.
+1. **Skaler argüman** - `arg` değere işaret eder, örneğin `syscall(SYSCALL_SET_BG_COLOR, &color)`; işleyici bunu `*(uint8_t*)arg` ile çözer.
+2. **İşaretçi argümanı** - `arg` işaretçiye işaret eder, örneğin `syscall(SYSCALL_PRINT, &string)`; işleyici `*(const char**)arg` okur.
+3. **Çok alanlı çağrı** - `arg`, `SystemLib/SysCalls/Structs/structs.h` içindeki bir sarmalayıcı `struct`'a işaret eder; örneğin `vga_set_cursor_t`, `fat16_read_file_t`, `ofs_read_file_t`, `memset_t`, `strcmp_t`.
+4. **Argüman yok** - `arg` `NULL`'dır; argüman gerektiren çağrılar eksikse `-1` döndürür.
 
 ### Dönüş değerleri
 
-Neredeyse her durum, altta yatan işlev ne döndürürse döndürsün `return 0;` ile biter. Sonuç olarak:
+Değer döndüren çağrılar artık altta yatan sonucu atmayıp iletiyor:
 
-- `SYSCALL_KMALLOC`, `kmalloc()`'ı çağırır ve işaretçiyi atar, 0 döndürür.
-- `SYSCALL_STRLEN`, `SYSCALL_STRCMP`, `SYSCALL_MEMCMP` ve `SYSCALL_GET_CHR` sonuçlarının tamamını atar; bu yüzden çağıran asla cevabı öğrenemez.
-
-`struct` tabanlı çağrılar bu arayüzün güvenilir yarısıdır.
+- `SYSCALL_KMALLOC`, `kmalloc()` işaretçisini `int` olarak döndürür (32 bit hedef olduğu için geçerlidir).
+- `SYSCALL_STRLEN`, `SYSCALL_STRCMP`, `SYSCALL_STRNCMP`, `SYSCALL_MEMCMP` ve `SYSCALL_GET_CHR` gerçek cevabı döndürür.
+- FAT12/16/32 okuma durumları arka ucun sonucunu döndürür.
+- Anlamlı sonucu olmayan çağrılar `0` döndürür; bilinmeyen bir kimlik ya da eksik zorunlu argüman `-1` döndürür.
 
 ### Derleme durumu
 

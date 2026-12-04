@@ -8,13 +8,13 @@ Bu belge, OpenKernel'in kendisi üzerinde nasıl çalışılacağını kapsar: k
 
 ## 1. Katkıda bulunmadan önce
 
-Önce [09 - Proje Durumu](09-project-status.md) dosyasını okuyun. Ağacın artık tek geçişte derlendiği ve bağlandığı için bir katkı `make` ile doğrulanabilir. Hâlâ eksik olan bir önyükleme yoludur: `_start` yok, multiboot başlığı yok ve `Boot/` dizini yok; bu yüzden henüz hiçbir şey yürütülemez.
+Önce [09 - Proje Durumu](09-project-status.md) dosyasını okuyun. 40 C kaynağının tamamı tek geçişte derlenir, ancak git deposu kökü mevcut `Makefile` ile derlenmez: `Makefile` sürüm paketi düzenini (bir `OpenKernel/` klasörünün yanındaki `Makefile`) bekler. Hâlâ eksik olan şey bir önyükleme yoludur: `_start` yok, multiboot başlığı yok ve `Boot/` dizini yok; bu yüzden henüz hiçbir şey yürütülemez.
 
 Önerilen etki sırası:
 
 1. Projeyi gerçekten çalıştırıp test edebilmek için asgari bir önyükleme yolu ekleyin (multiboot başlığı ve `_start` içeren `Boot/boot.asm` ile `Boot/grub/grub.cfg`). Bu, kalan tek bağlama zamanı engelleyicisidir.
 2. Yeni giriş noktasından, `link.ld`'nin zaten sağladığı `_heap_start` / `_heap_end` sembollerini kullanarak `heap_init()`'i çağırın. O zamana kadar `kmalloc()` her istek için `NULL` döndürür.
-3. KernelAPI'nin skaler ve işaretçi argüman kuralına karar verin; kalan dört derleyici uyarısının kaynağı budur.
+3. Git deposunun yerinde derlenmesini sağlayın: `ASM_SRC` / `C_SRC` içindeki `OpenKernel/` öneklerini kaldırıp `-I ..` kullanın ya da `Makefile`'a düzeni algılamayı öğretin. Sürüm paketi düzenini bozmak yerine onunla birlikte var olun.
 4. Bir test veya CI işi ekleyin. Bugün hiçbir türde otomatik doğrulama yoktur.
 
 ## 2. Katkı iş akışı
@@ -124,7 +124,7 @@ Yeni uyarıları hata olarak değerlendirin. Proje zaten `-Wall -Wextra` taşıy
 
 ### Bağlama denetimi
 
-Makefile yolları düzeltildiğinde eksiksiz bir `make` asıl sınırdır. Aynı anda on şeyi düzeltmek yerine karşılaştığınız ilk hatayı raporlayın.
+Sürüm paketi düzeninde eksiksiz bir `make` asıl sınırdır. Git deposu kökünden `make` şu anda bu düzeni varsayan yollar yüzünden başarısız olur (bkz. [09 - Proje Durumu](09-project-status.md) 2. bölüm); önce yol işleyişini düzeltin ya da paket düzenini kullanın. Aynı anda on şeyi düzeltmek yerine karşılaştığınız ilk hatayı raporlayın.
 
 ### Çalışma zamanı denetimi
 
@@ -156,7 +156,7 @@ GitHub'da iki iş akışı çalışır:
 
 Önemli: **hiçbir iş akışı kodu derlemez.** CodeQL derleme olmadan çalışır; bu yüzden derleme hatalarını yakalayamaz. Sürüm iş akışı yalnızca dosyaları paketler.
 
-Değerli bir katkı, her pull request'te 4. bölümdeki derleme denetimini çalıştıran üçüncü bir iş akışı olurdu. Bu, şu anda başarısız olan 11 dosyanın tamamını otomatik olarak yakalardı.
+Değerli bir katkı, her pull request'te 4. bölümdeki derleme denetimini çalıştıran üçüncü bir iş akışı olurdu. Bu, daha önceki bozuk dosya grubunu otomatik olarak yakalardı ve bugün düzen ya da include kökü gerilemelerini yakalardı.
 
 ## 6. Sürüm süreci
 

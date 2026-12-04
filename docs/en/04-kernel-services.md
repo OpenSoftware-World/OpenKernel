@@ -251,7 +251,7 @@ Scenarios verified under QEMU: demand-zero pages, physical MMIO mapping, a 160-p
 
 ## 5. Security checker - `Kernel/KernelServices/SecurityChecker/security.c`
 
-A self-test framework referred to internally as PSC (OpenKernel Security Checker). 602 lines, the largest file in the project.
+A self-test framework referred to internally as PSC (OpenKernel Security Checker). 602 lines; one of the larger files in the project (the largest is `vmem.c` at 1,153 lines).
 
 ### Types
 
@@ -303,11 +303,12 @@ typedef struct {
 
 ## 6. Interrupt service - `Kernel/Components/InterruptServices/`
 
-The first interrupt-handling code in the project: two C modules plus the NASM entry stubs, all listed in the Makefile (`ASM_SRC` / `C_SRC`).
+The interrupt-handling code in the project: three C modules plus the NASM entry stubs, all listed in the Makefile (`ASM_SRC` / `C_SRC`).
 
 | File | Purpose |
 |---|---|
-| `interrupt.c` / `interrupt.h` | IDT construction, handler registry and the C dispatch path |
+| `gdt.c` / `gdt.h` | Flat GDT: null, ring-0 code/data, ring-3 code/data |
+| `interrupt.c` / `interrupt.h` | GDT installation, IDT construction, handler registry and the C dispatch path |
 | `pic.c` / `pic.h` | 8259A initialisation (remap to vectors 32-47), masking and EOI |
 | `isr.asm` | Entry stubs for the 32 exception vectors and 16 IRQ vectors (generated with `%rep`) plus the shared `isr_common` tail |
 
@@ -315,7 +316,7 @@ The first interrupt-handling code in the project: two C modules plus the NASM en
 
 | Function | Purpose |
 |---|---|
-| `interrupt_init(void)` | Installs gates 0-47, runs `pic_init()`, resets the handler registry and loads the IDTR with `lidt`. IRQ lines stay masked afterwards. Must run before any driver registers a handler. |
+| `interrupt_init(void)` | Installs a flat GDT (`gdt_init()`, five descriptors: null, ring-0 code/data, ring-3 code/data), installs gates 0-47, runs `pic_init()`, initialises the handler registry and loads the IDTR with `lidt`. IRQ lines stay masked afterwards. Must run before any driver registers a handler. |
 | `interrupt_register_handler(vector, handler)` | Appends a C handler to an exception (0-31) or IRQ vector (32-47). Vectors keep a *list* of handlers (from a fixed 32-node pool, no allocation in interrupt context), so devices sharing a PCI IRQ line can all listen; registering the same function twice is a no-op. |
 | `interrupt_dispatch(registers_t*)` | Called from `isr.asm`. Exceptions run their handler(s) or `kernel_panic()`; for IRQs every registered handler runs in registration order, then the EOI is sent either way. |
 | `pic_init(void)` | ICW1-ICW4 sequence: IRQ0-15 map to vectors 32-47, then every line is masked. |
@@ -328,7 +329,7 @@ The first interrupt-handling code in the project: two C modules plus the NASM en
 
 ### What it does not do
 
-- **No GDT of its own.** Gates use selector `0x08`, which is whatever the multiboot loader left in CS; there is no GDT code in the repository.
+- **A flat GDT of its own.** `interrupt_init()` calls `gdt_init()` before loading the IDT, so the hard-coded `0x08`/`0x10` selectors used by the gates describe this kernel's own table. The GDT contains null, ring-0 code/data and ring-3 code/data descriptors, but there is no TSS and no code that enters ring 3.
 - **Nothing registers a handler by default.** An unhandled exception panics with the vector mnemonic; an IRQ without a handler is only acknowledged (the EOI is still sent so the controller keeps running). Drivers that do register: PIT (IRQ0), Keyboard (IRQ1), Serial (IRQ4), ATA (IRQ14), Mouse (IRQ12), e1000 / RTL8139 (their PCI line).
 - **All IRQ lines start masked** - a driver must call `pic_clear_mask()` for the line it wants.
 - No handler *un*registration: once appended to a vector's list a handler stays there (masking the line is how a driver stops it, which is what `pit_stop()`, `kbd_close()` and `mouse_close()` do).

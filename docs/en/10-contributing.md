@@ -8,13 +8,13 @@ This document covers how to work on OpenKernel itself: the contribution workflow
 
 ## 1. Before you contribute
 
-Read [09 - Project Status](09-project-status.md) first. The tree now compiles and links in one pass, so a contribution can be verified with `make`. What is still missing is a boot path: there is no `_start`, no multiboot header and no `Boot/` directory, so nothing can be executed yet.
+Read [09 - Project Status](09-project-status.md) first. All 40 C sources compile in one pass, but the git repository root does not build with the current `Makefile`: it expects the release-package layout (a `Makefile` next to an `OpenKernel/` folder). What is still missing is a boot path: there is no `_start`, no multiboot header and no `Boot/` directory, so nothing can be executed yet.
 
 Suggested order of impact:
 
 1. Add a minimal boot path (`Boot/boot.asm` with a multiboot header and `_start`, plus `Boot/grub/grub.cfg`) so the project can actually be run and tested. This is the only remaining link-time blocker.
 2. Call `heap_init()` from the new entry point, using the `_heap_start` / `_heap_end` symbols `link.ld` already provides. Until then `kmalloc()` returns `NULL` for every request.
-3. Decide the KernelAPI scalar-versus-pointer argument convention; it is the source of the four remaining compiler warnings.
+3. Make the git repository build in place: remove the `OpenKernel/` prefixes from `ASM_SRC` / `C_SRC` and use `-I ..`, or teach the `Makefile` to detect the layout. Coexist with the release-package layout rather than breaking it.
 4. Add a test or CI job. There is no automated verification of any kind today.
 
 ## 2. Contribution workflow
@@ -124,7 +124,7 @@ Treat new warnings as failures. The project already carries `-Wall -Wextra`.
 
 ### Link check
 
-Once the Makefile paths are corrected, a full `make` is the real gate. Report the first error you hit rather than fixing ten things at once.
+A full `make` in the release-package layout is the real gate. From the git repository root, `make` currently fails because the paths assume that layout (see [09 - Project Status](09-project-status.md) section 2); use the package layout or fix the path handling first. Report the first error you hit rather than fixing ten things at once.
 
 ### Runtime check
 
@@ -156,7 +156,7 @@ Two workflows run on GitHub:
 
 Important: **neither workflow compiles the code.** CodeQL runs without a build, so it cannot catch compile errors. The release workflow only packages files.
 
-A valuable contribution would be a third workflow that runs the compile check from section 4 on every pull request. That would have caught all 11 currently failing files automatically.
+A valuable contribution would be a third workflow that runs the compile check from section 4 on every pull request. That would have caught the earlier batch of broken files automatically and would catch layout or include-root regressions today.
 
 ## 6. Release process
 

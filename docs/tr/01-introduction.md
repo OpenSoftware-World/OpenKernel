@@ -17,7 +17,7 @@ Güncel sürüm: **5.0** (bkz. `version.txt`).
 Burada net olmak size çok zaman kazandırır:
 
 - **Önyüklenebilir bir işletim sistemi değildir.** Depoda tek bir assembly dosyası vardır (`Kernel/Components/InterruptServices/isr.asm`, kesme stub'ları) ancak multiboot başlığı yoktur, `_start` sembolü yoktur ve `kernel_main` yoktur. `link.ld` betiği `ENTRY(_start)` bildirir, ancak bunu hiçbir şey tanımlamaz; bu nedenle bağlantı `cannot find entry symbol _start` uyarısı verir. Giriş noktasını siz sağlamak zorundasınız.
-- **Eksiksiz bir çekirdek değildir.** Artık istisna/IRQ dağıtımı olan bir IDT, bir 8259A PIC yeniden eşlemesi (`Kernel/Components/InterruptServices/`) ve bir PIT zamanlayıcı sürücüsü (`Drivers/PIT/`, IRQ0 üzerinden 1 kHz) var; ancak GDT yoktur, APIC yoktur ve ayrıcalık seviyeleri yoktur. Klavye (IRQ1), fare (IRQ12), seri (IRQ4), ATA (IRQ14) ve her iki ağ kartı da kesme ile çalışır; AHCI ve SB16 ise hâlâ polling yapar.
+- **Eksiksiz bir çekirdek değildir.** Düz bir GDT, istisna/IRQ dağıtımı olan bir IDT, bir 8259A PIC yeniden eşlemesi (`Kernel/Components/InterruptServices/`) ve bir PIT zamanlayıcı sürücüsü (`Drivers/PIT/`, IRQ0 üzerinden 1 kHz) var; ancak APIC yoktur ve ring 3 yürütme yolu yoktur. Klavye (IRQ1), fare (IRQ12), seri (IRQ4), ATA (IRQ14) ve her iki ağ kartı da kesme ile çalışır; AHCI ve SB16 ise hâlâ polling yapar.
 - **Kullanıcı alanı bir syscall arayüzü değildir.** `syscall()` işlevi, çekirdek içinde sıradan bir C işlev çağrısıdır. `int 0x80` yoktur, `sysenter` yoktur ve ring geçişi yoktur.
 - **Kullanıcı programları için genel amaçlı bir kütüphane değildir.** Her şey çekirdek bağlamında çalışır.
 
@@ -54,12 +54,11 @@ Bu proje, insanların kolayca kendi programlarını yazabildiği ve kodun kolayc
 
 ```
 OpenKernel/
-├── Kernel/          Kernel core services (panic, log, paging, power, security)
+├── Kernel/          Kernel core services (panic, log, paging, power, security, interrupts)
 ├── SystemLib/       Memory, strings, I/O, time, tasks, syscalls, conversion
-├── Drivers/         Hardware drivers (VGA, CPU, keyboard, mouse, serial, ...)
+├── Drivers/         Hardware drivers (VGA, framebuffer, CPU, keyboard, mouse, serial, ...)
 ├── KernelAPI/       Stable C API façade for downstream operating systems
-├── OFS/             Open File System (simple flat file system)
-├── FAT12/ FAT16/ FAT32/   FAT readers (read-only)
+├── FS/              Dosya sistemleri: OFS/, tFS/ ve FATfs/{FAT12,FAT16,FAT32,FATLib}
 ├── VFS/             Thin dispatch layer over the file systems
 ├── Makefile         Build rules
 ├── link.ld          Linker script
@@ -72,12 +71,12 @@ Ayrıntılar [03 - Mimari](03-architecture.md) belgesindedir.
 
 ## Güncel durumun dürüst özeti
 
-OpenKernel 5.0, 34 C dosyası ve 46 başlıkta yaklaşık 6.800 satır ile birlikte 79 satırlık tek bir assembly dosyası (`isr.asm`) içerir. Birkaç alt sistem izole olarak iyi çalışır (VGA çıktısı, CPU kontrolü, ATA PIO okumaları, karakter dizisi ve port giriş/çıkışı yardımcıları). Diğerleri kısmidir ve bazıları olduğu gibi çalışamayan yer tutuculardır.
+OpenKernel 5.0, 40 C dosyası ve 49 başlıkta yaklaşık 11.700 satır ile birlikte 81 satırlık tek bir assembly dosyası (`isr.asm`) içerir. Birkaç alt sistem izole olarak iyi çalışır (VGA çıktısı, CPU kontrolü, ATA PIO okumaları, karakter dizisi ve port giriş/çıkışı yardımcıları). Diğerleri kısmi, bazıları ise olduğu gibi çalışamayan yer tutuculardır.
 
 Güncel depo durumu itibarıyla:
 
-- **Derleme başarılı olur.** `make`, 34 C dosyasının tamamını derler ve `build/os.bin` dosyasını bağlar. Bkz. [09 - Proje Durumu](09-project-status.md).
-- 34 C dosyasının tamamı `-Wall -Wextra` ile derleyici sözdizimi denetiminden geçer; yalnızca ikisi hâlâ uyarı üretir.
+- **40 C dosyasının tamamı** `-Wall -Wextra` ile temiz derlenir. `Makefile` hâlâ sürüm paketi düzenini varsaydığı için depo kökünde `make` hiçbir şey derlemeden başarısız olur; bkz. [09 - Proje Durumu](09-project-status.md).
+- Sürüm paketi düzeninde `make`, `C_SRC` içinde listelenen 38 kaynağı derler ve `build/os.bin` dosyasını bağlar (yaklaşık 86 KiB). İki KernelAPI kaynağı bu listede yer almaz.
 - Giriş noktası yoktur; bu nedenle bağlantı kurulmasına rağmen görüntü çalıştırılamaz: `_start` tanımsızdır ve multiboot başlığı yoktur.
 
 Bu kod tabanı üzerinde herhangi bir çalışma planlamadan önce 09 numaralı belgeyi okuyun.

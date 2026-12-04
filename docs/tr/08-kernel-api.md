@@ -167,9 +167,11 @@ Tek değerli çağrılar aynı "argümanın adresi" kuralını izler: sarmalayı
 
 ### 5.1 API kaynak kodları derlenmiyor
 
-Ne `KernelAPI/nonuniversal_api_defs.c` ne de `KernelAPI/OpenKernelUniversalAPI/universal_api_defs.c`, `Makefile` içindeki `C_SRC` listesinde görünür. Depoda API başlıklarını dahil eden başka bir şey de yoktur. Olduğu gibi katman **ne derleniyor ne de kullanılıyor**.
+Ne `KernelAPI/nonuniversal_api_defs.c` ne de `KernelAPI/OpenKernelUniversalAPI/universal_api_defs.c`, `Makefile` içindeki `C_SRC` listesinde görünür. Depoda API başlıklarını dahil eden başka bir şey de yoktur. Olduğu gibi katman **çekirdek görüntüsünün parçası değildir**.
 
-Kullanmak için her iki dosyayı da listenin geri kalanıyla aynı yol biçiminde `C_SRC`'ye ekleyin.
+`KernelAPI/` dizininin kendi `Makefile`'ı vardır ve üst düzey `make kernel_api` hedefi üzerinden erişilerek `KernelAPI/build/libopenkernel_api.a` dosyasını derler. Bu kütüphane `build/os.bin` dosyasından ayrıdır; onu çekirdeğinize bağlamak sizin kararınızdır.
+
+API kaynaklarını çekirdeğin kendisinde kullanmak için her iki dosyayı da listenin geri kalanıyla aynı `OpenKernel/...` yol biçiminde `C_SRC`'ye ekleyin.
 
 ### 5.2 Skaler argümanlar adres olarak geçiriliyordu, sonra değere dönüştürülüyordu (düzeltildi)
 

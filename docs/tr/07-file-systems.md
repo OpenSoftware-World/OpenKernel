@@ -4,14 +4,15 @@
 
 ---
 
-OpenKernel dört dosya sistemi uygulaması ve bir dağıtıcı katmanı sunar:
+OpenKernel beş dosya sistemi uygulaması ve bir dağıtıcı katmanı sunar:
 
 | Bileşen | Yol | Yetenekler |
 |---|---|---|
-| OFS (Open File System) | `OFS/` | Oluşturma, okuma, yazma, silme, listeleme |
-| FAT12 | `FAT12/` | Oluşturma, okuma, yazma, silme, listeleme (kök dizin) |
-| FAT16 | `FAT16/` | Oluşturma, okuma, yazma, silme, listeleme (kök dizin) |
-| FAT32 | `FAT32/` | Oluşturma, okuma, yazma, silme, listeleme (kök veya herhangi bir dizin kümesi) |
+| OFS (Open File System) | `FS/OFS/` | Oluşturma, okuma, yazma, silme, listeleme |
+| tFS (tempFS) | `FS/tFS/` | RAM tabanlı oluşturma, okuma, yazma, silme, listeleme; hiçbir şey kalıcı değildir |
+| FAT12 | `FS/FATfs/FAT12/` | Oluşturma, okuma, yazma, silme, listeleme (kök dizin) |
+| FAT16 | `FS/FATfs/FAT16/` | Oluşturma, okuma, yazma, silme, listeleme (kök dizin) |
+| FAT32 | `FS/FATfs/FAT32/` | Oluşturma, okuma, yazma, silme, listeleme (kök veya herhangi bir dizin kümesi) |
 | VFS | `VFS/` | Tek bir etkin dosya sistemi seçer |
 
 FAT sürücüleri dosya yazabilir ancak biçimlendiremez: projede hiçbir yerde bir FAT biçimlendirici yoktur, dolayısıyla birim yine de `mkfs.fat` gibi ana makine (host) araçlarıyla oluşturulmak zorundadır.
@@ -190,7 +191,30 @@ mcopy -i fatdisk.img myfile.txt ::
 
 Sonra QEMU'da onu bağlayın ve `fat16_init(0)`'ı ona yönlendirin.
 
-## 3. VFS - `VFS/vfs.c`
+## 3. tFS - geçici RAM dosya sistemi
+
+`FS/tFS/`, diske bağımlı olmayan küçük, RAM tabanlı bir dosya sistemidir. Bir alt işletim sisteminin alt sistemler arasında aktarmak istediği günlükler veya tamponlar gibi geçici veriler için tasarlanmıştır.
+
+```c
+void     tfs_init(void);
+bool_t   tfs_create_file(const char* name, uint32_t size);
+bool_t   tfs_read_file(const char* name, uint8_t* buffer, uint32_t size);
+bool_t   tfs_write_file(const char* name, const uint8_t* data, uint32_t size);
+bool_t   tfs_delete_file(const char* name);
+void     tfs_list_files(void);
+uint32_t tfs_get_file_size(const char* name);
+```
+
+Depolama, 512 baytlık bloklara bölünmüş sabit 64 KiB'lik bir havuzdur (`TFS_POOL_SIZE`, `TFS_BLOCK_COUNT`) ve en fazla 64 dosya (`TFS_MAX_FILES`) tutar. `tfs_init()` tabloyu ve havuzu sıfırlar, her bloğu bir serbest listeye bağlar ve VGA katmanı üzerinden bir hazır mesajı yazdırır. `tfs_create_file()` bir ad ve sıfırlanmış blok zinciri ayırır; `tfs_write_file()` dosya yoksa oluşturur, zinciri büyütür ya da kırpır, kopyalamadan önce her bloğu sıfırlar ve havuz tükendiğinde `false` döndürür. `tfs_read_file()` en fazla `min(dosya boyutu, size)` bayt kopyalar; böylece çağıranın tampon boyutuna saygı gösterilir.
+
+Sınırlamalar:
+
+- Her şey RAM'de yaşar: yeniden başlatmadan sonra hiçbir şey kalmaz ve havuz boyutu derleme zamanında sabittir.
+- Adlar 31 karakterle sınırlıdır ve kökün alt dizini yoktur.
+- Kilitleme yoktur; kesme bağlamından eşzamanlı erişim korunmaz.
+- `tfs_init()`, `vga_print_scr_nw()` çağırır; mesajı görmek istiyorsanız VGA sürücüsü önce başlatılmalıdır.
+
+## 4. VFS - `VFS/vfs.c`
 
 ### Nedir
 
@@ -207,7 +231,7 @@ void vfs_write_file(const char* name, const uint8_t* data, uint32_t size);
 void vfs_delete_file(const char* name);
 ```
 
-`vfs_init()` seçimi statik bir `current_fs` içinde saklar ve 0 önyükleme LBA'sıyla o dosya sisteminin `*_init(0)` işlevini çağırır. Bundan sonra `vfs_list()` ve `vfs_read_file()` `current_fs` üzerinde switch yapar ve seçilen uygulamaya iletir.
+`vfs_init()` seçimi statik bir `current_fs` içinde saklar ve o dosya sisteminin `*_init()` işlevini çağırır (diske dayalı olanlar için önyükleme LBA'sı 0, tFS için `tfs_init()`). Bundan sonra VFS işlevleri `current_fs` üzerinde switch yapar ve seçilen uygulamaya iletir.
 
 ```c
 vfs_init(FAT16);
@@ -257,16 +281,17 @@ Bir FAT biriminde bu çağrılar dolayısıyla `fat16_create_file()` ve arkadaş
 
 `vfs.c`, `vfs.h` ve FAT arka uçları hatasız derleniyor. `vfs_read_file()`'da hâlâ bir hata dönüş yolu yoktur: altta yatan `fat*_read_file()` çağrılarının dönüş değerleri atılır ve `ofs_read_file()` `size`'ı tümüyle yok sayar (uzunluk parametresi yoktur).
 
-## 4. Bir dosya sistemi seçmek
+## 5. Bir dosya sistemi seçmek
 
 | İstediğiniz | Kullanın | Neden |
 |---|---|---|
 | Kendinizin biçimlendirdiği küçük, kendine yeten bir birim | OFS | İlk bağlamada boş bir diski biçimlendirir. Sabit 4 KiB dosya başına yuvayı ve okumadaki eksik tampon uzunluğu parametresini unutmayın. |
+| Diske hiç dokunmayan geçici dosyalar | tFS | Yalnızca RAM'de, yeniden başlatmaya kadar kalır, `tfs_init()` ile yeniden başlatılır. |
 | 4 KiB'ten büyük dosyalar veya ana makine araçlarıyla oluşturulmuş bir görüntü | FAT12/16/32 | `mkfs.fat` ile oluşturabileceğiniz standart biçimler; dosyalar sabit bir yuvayla değil, birimle sınırlıdır. |
 | İşletim sistemi kodunuz için tek bir anahtar noktası | VFS | Hangi dosya sisteminin etkin olduğunu gizler, esneklik bedeliyle. |
 | VFS üzerinden oluşturabileceğiniz alt dizinler | Yukarıdakilerin hiçbiri | OFS ve tFS'in dizinleri yoktur ve FAT sürücüleri yalnızca köke yazar (FAT32 bir alt dizini küme ile *listeleyebilir*). |
 
-## 5. Dosya sistemleri depolamaya nasıl ulaşır
+## 6. Dosya sistemleri depolamaya nasıl ulaşır
 
 Her dosya sistemi, port `0x1F0` üzerindeki ATA sürücüsü üzerinden (`ata_sys_disk_read` / `ata_sys_disk_write`) ham sektör giriş/çıkışı (I/O) gerçekleştirir. Sonuçlar:
 

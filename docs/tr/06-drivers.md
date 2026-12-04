@@ -205,7 +205,7 @@ Sınırlamalar:
 - **Bilinçli olarak yoklamalı kalır.** DSP el sıkışması (`sb16_wait_ready()` her bayttan önce) Sound Blaster komut protokolünün parçasıdır: kart bu modda "bana sonraki baytı ver" kesmesine sahip değildir, yalnızca bu sürücüde kimsenin beklemediği bir aktarım sonu IRQ'su (IRQ5/IRQ7) vardır. El sıkışmasını dönüştürmek zaten yoklamak demektir; gerçek bir iyileştirme önce DMA gerektirir.
 - `sb16.initialized` başlatma sırasında ayarlanır ama oynatmadan önce hiç kontrol edilmez.
 - Ses düzeyi kontrolü yok, stereo yok, 16 bit örnek yok.
-- `Makefile` yolu `Drivers/Sound/sb16.c` olarak listeler, ancak gerçek dosya `Drivers/Sound/sb16/sb16.c`'dir.
+- `Makefile`, `OpenKernel/Drivers/Sound/sb16/sb16.c` yolunu listeler; bu, sürüm paketi düzeni yerleştiğinde gerçek dosya yoluyla eşleşir. `OpenKernel/` öneki, bu sürücüye özgü bir hata değil, [02 - Başlarken](02-getting-started.md) 3. bölümünde açıklanan Makefile genelindeki düzen varsayımıdır.
 
 ## 7. ATA - `Drivers/Ata/`
 

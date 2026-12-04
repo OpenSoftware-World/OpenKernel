@@ -64,9 +64,9 @@ To re-check the tools at any time without installing anything:
 
 ## 3. Understanding the two directory layouts
 
-This is the single most confusing part of the project, so read it carefully.
+This is the single most confusing part of the project, so read it carefully. The build works in one layout and fails in the other.
 
-### Layout A - the git repository (what you cloned) - what the Makefile targets now
+### Layout A - the git repository (what you cloned) - does not build today
 
 ```
 OpenKernel/          <- repository root, Makefile lives here
@@ -78,21 +78,24 @@ OpenKernel/          <- repository root, Makefile lives here
 ├── Kernel/
 ├── Drivers/
 ├── SystemLib/
+├── FS/
 ├── ...
 ```
 
-Inside this layout, every path in the `C_SRC` variable of the `Makefile` starts with `OpenKernel/`, for example `OpenKernel/Drivers/Vga/vga.c`. Since the Makefile is already *inside* the `OpenKernel` folder, that path does not resolve. Running `make` here fails with:
+The `Makefile` is written for Layout B: `ASM_SRC` and every `C_SRC` entry start with `OpenKernel/`, for example `OpenKernel/Drivers/Vga/vga.c`. Because the repository root *is* the `OpenKernel` folder, that path does not exist here. `CFLAGS` also passes `-I .`, while every header is included as `<OpenKernel/...>`, so the include root does not resolve either.
 
-```bash
-make          # produces build/os.bin
+Running `make` in this layout therefore fails immediately:
+
+```text
+make: *** No rule to make target 'build/OpenKernel/SystemLib/Memory/mem.lib', needed by 'build/os.bin'.  Stop.
 ```
 
-This layout builds end to end. The only remaining link warning is `cannot find entry symbol _start`, because the repository ships no boot code.
+The `build/` directory and `build/os.bin` that may exist in a checkout are leftovers from an earlier build; they are not reproducible with the current `Makefile` from this directory.
 
-### Layout B - the release package - currently does not build
+### Layout B - the release package - what the Makefile expects
 
 ```
-project/                     <- you would run make here
+project/                     <- you run make here
 ├── Makefile
 ├── link.ld
 ├── notes.txt
@@ -101,17 +104,18 @@ project/                     <- you would run make here
     ├── Kernel/
     ├── Drivers/
     ├── SystemLib/
+    ├── FS/
     └── ...
 ```
 
-`.github/workflows/release.yml` still produces exactly this ZIP: it copies the `Makefile` next to an `OpenKernel/` folder, which was the layout the prefixed `C_SRC` paths and `-I .` used to assume.
+`.github/workflows/release.yml` produces exactly this ZIP: it copies the `Makefile` next to an `OpenKernel/` folder. In this layout the prefixed `C_SRC` paths and `-I .` resolve, and `make` builds end to end:
 
-**The current `Makefile` no longer matches this layout.** Two things break:
+```bash
+cd project
+make          # produces build/os.bin
+```
 
-- `C_SRC` paths carry no `OpenKernel/` prefix, so `OpenKernel/Drivers/Vga/vga.c` does not exist relative to `project/`.
-- The include path is `-I .`, which points outside `project/` instead of at `project/` itself.
-
-To build the release package, run `make` from inside `project/OpenKernel/`, or restore the prefixed paths and `-I .`. Supporting both layouts at once would need the `Makefile` to detect which one it is in (for example `VPATH := OpenKernel` plus a conditional include directory); that has not been done.
+The only link diagnostic is `warning: cannot find entry symbol _start`, because the repository ships no boot code. The resulting image is about 86 KiB.
 
 **How to get Layout B:** download a release ZIP from the GitHub Releases page, or build it yourself the way `.github/workflows/release.yml` does:
 
@@ -126,7 +130,9 @@ cp Makefile link.ld notes.txt install_pkg.sh package/
 
 Then run `make` from `package/`.
 
-> Even in Layout B the build does not fully succeed today. Two `C_SRC` paths are wrong regardless of layout, and 11 of 31 C files have compile errors. See [09 - Project Status](09-project-status.md).
+> To make the git repository build in place, the `Makefile` would need the `OpenKernel/` prefixes removed from `ASM_SRC` and `C_SRC` and the include root changed to `-I ..`. That change has not been made; `PRINCIPLES.md` also asks contributors not to modify `CFLAGS` casually.
+
+> Even in Layout B, `make iso` fails because it copies `Boot/grub/grub.cfg`, and the repository has no `Boot/` directory. See [09 - Project Status](09-project-status.md).
 
 ## 4. Bootstrapping your own operating system
 
@@ -139,7 +145,7 @@ Two options:
 - Write a raw bootloader in assembly, following the `ENTRY(_start)` symbol declared in `link.ld`.
 - Write a GRUB multiboot header so GRUB loads the kernel directly.
 
-A minimal multiboot entry point looks like this (this is a pattern, not code taken from this repository - the repository contains no assembly):
+A minimal multiboot entry point looks like this (this is a pattern, not code taken from this repository - the repository contains only the interrupt stubs in `isr.asm`, no boot code):
 
 ```nasm
 ; boot.asm
@@ -191,7 +197,7 @@ Implement `kernel_main()` in C. This is where you initialise subsystems, because
 #include <OpenKernel/SystemLib/Memory/mem.h>
 #include <OpenKernel/Drivers/Keyboard/keyboard.h>
 #include <OpenKernel/VFS/vfs.h>
-#include <OpenKernel/OFS/ofs.h>
+#include <OpenKernel/FS/OFS/ofs.h>
 
 void kernel_main(void)
 {
@@ -230,11 +236,15 @@ menuentry "My OS" {
 
 ### Step 6 - Build and run
 
+Run these from the release-package layout (see section 3); from the git repository root `make` fails before compiling anything.
+
 ```bash
 make        # compile and link -> build/os.bin
 make iso    # build ISO -> your_os.iso, create disk.img if missing
 make run    # boot it in QEMU
 ```
+
+`make iso` needs `Boot/grub/grub.cfg` from step 5. Without it the `cp` fails before `grub-mkrescue` runs.
 
 `make run` executes:
 

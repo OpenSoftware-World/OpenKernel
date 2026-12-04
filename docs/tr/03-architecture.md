@@ -13,20 +13,21 @@ OpenKernel/
 ├── Kernel/                          Kernel core
 │   ├── ErrorHandler/panic.c         kernel_panic()
 │   ├── Components/
-│   │   ├── InterruptServices/       IDT, PIC remap, exception/IRQ dispatch
+│   │   └── InterruptServices/       GDT, IDT, PIC remap, exception/IRQ dispatch
+│   ├── KernelServices/
 │   │   ├── LogService/log.c         Coloured log output
 │   │   ├── SecurityChecker/         Runtime self-checks (PSC)
 │   │   ├── SystemManagement/        Shutdown / reboot / exit
-│   │   └── VirtualMem/              Paging setup
+│   │   └── VirtualMem/              Paging, demand paging, swap
 │   └── openkernel_information.h     Name, version, architecture
 │
 ├── SystemLib/                       Reusable kernel-side library
-│   ├── Memory/mem.c                 memset/memcpy/memcmp, kmalloc/kfree
+│   ├── Memory/mem.c                 memset/memcpy/memcmp, heap_init/kmalloc/kfree
 │   ├── Std/std.c                    String functions (no printf)
 │   ├── SystemIO/io.h                Port I/O inline functions
 │   ├── SystemIO/qemu_io.h           QEMU debug port 0xE9 (unused)
 │   ├── TimeMng/time.c               RTC reading, sleep, uptime
-│   ├── TaskMng/task.c               Task list structures
+│   ├── TaskMng/task.c               Preemptive round-robin task scheduler
 │   ├── TypeConversion/type_conv.c   itoa, atoi, hex, BCD
 │   ├── KernelFunc/kernel_func.c     Named kernel function registry
 │   ├── SysCalls/syscall.c           Internal dispatch table
@@ -34,6 +35,7 @@ OpenKernel/
 │
 ├── Drivers/                         Hardware drivers
 │   ├── Vga/                         Text mode 80x25
+│   ├── Framebuffer/                 Lineer framebuffer grafiği + 8x8 yazı tipi
 │   ├── Cpu/                         CPUID, cli/sti/hlt
 │   ├── PIT/                         8253/8254 interval timer, 1 kHz IRQ0
 │   ├── Keyboard/                    PS/2 keyboard (IRQ1 driven)
@@ -46,20 +48,25 @@ OpenKernel/
 │   ├── Network/Ethernet/            Ethernet frame layer
 │   ├── Network/e1000/               Intel e1000
 │   ├── Network/RTL8139/             Realtek RTL8139
-│   ├── Framebuffer/                 Lineer framebuffer grafiği + 8x8 yazı tipi
 │   └── openkernel_drivers_desc.h    Module metadata (unused)
 │
 ├── KernelAPI/                       Stable API for downstream OSes
 │   ├── OpenKernelUniversalAPI/      Always-available functions
 │   ├── nonuniversal_api_defs.*      Optional/subsystem functions
 │   ├── OpenKernelEnvironment/       Types and syscall declarations
-│   └── Information/                 API version metadata
+│   ├── Information/                 API version metadata
+│   └── Makefile                     Builds libopenkernel_api.a
 │
-├── OFS/                             Open File System (read/write, flat)
-├── FAT12/ FAT16/ FAT32/             FAT readers (read-only)
+├── FS/                              Dosya sistemleri
+│   ├── OFS/                         Open File System (read/write, flat)
+│   ├── tFS/                         RAM-backed temporary file system
+│   └── FATfs/
+│       ├── FATLib/                  Shared FAT core
+│       └── FAT12/ FAT16/ FAT32/     FAT readers/writers
+│
 ├── VFS/                             Single active-file-system switch
 │
-├── Makefile                         Build rules
+├── Makefile                         Build rules (release-package layout)
 ├── link.ld                          Linker script
 ├── install_pkg.sh                   Host setup (Linux)
 ├── notes.txt                        Bootstrapping instructions
@@ -67,17 +74,17 @@ OpenKernel/
 └── .github/workflows/               Release packaging and CodeQL
 ```
 
-Kaba boyut dağılımı (C kaynağı ve başlık dosyaları, toplam yaklaşık 10.575 satır):
+Kaba boyut dağılımı (C kaynağı ve başlık dosyaları, toplam yaklaşık 11.772 satır):
 
 | Alan | Satır | Pay |
 |---|---:|---:|
-| `Drivers/` | 4.673 | %44 |
-| `SystemLib/` | 1.957 | %19 |
-| `Kernel/` | 1.463 | %14 |
+| `Drivers/` | 4.673 | %40 |
+| `SystemLib/` | 1.960 | %17 |
+| `Kernel/` | 2.657 | %23 |
 | `KernelAPI/` | 349 | %3 |
-| Dosya sistemleri (`OFS`, `FAT*`, `tFS`, `VFS`) | 2.133 | %20 |
+| Dosya sistemleri (`FS/`, `VFS/`) | 2.133 | %18 |
 
-En büyük tek dosyalar, `FS/FATfs/FATLib/fatlib.c` (936 satır), `Drivers/Framebuffer/framebuffer.c` (685 satır) ve `Kernel/KernelServices/SecurityChecker/security.c` (602 satır) dosyalarıdır.
+En büyük tek dosyalar, `Kernel/KernelServices/VirtualMem/vmem.c` (1.153 satır), `FS/FATfs/FATLib/fatlib.c` (936 satır) ve `Drivers/Framebuffer/framebuffer.c` (685 satır) dosyalarıdır.
 
 ## 2. Include kuralı
 
@@ -87,7 +94,7 @@ Neredeyse her dosya, paket dizinine köklenmiş mutlak yollu başlık dosyaları
 #include <OpenKernel/SystemLib/Std/types.h>
 ```
 
-Bu, derleyicinin `OpenKernel/` klasörünü *içeren* dizinden `-I .` ile çağrılması sayesinde çalışır. Depo kökünün içinden derlerseniz bunun yerine `-I ..` kullanmanız gerekir.
+Bu, derleyicinin `OpenKernel/` klasörünü *içeren* sürüm paketi dizininden `-I .` ile çağrılması sayesinde çalışır. Depo kökünün içinden derlerseniz bunun yerine `-I ..` kullanmanız gerekir. Mevcut `Makefile` `-I .` kullandığı için yalnızca sürüm paketi düzeninde derlenir.
 
 Az sayıda dosya (`vga.c`, `ahci.c`, `mouse.c`, `pci.c`, `ata.c`, `fat16.c`, `fat32.c`), `"../../SystemLib/SystemIO/io.h"` gibi göreli include'lar da karıştırır. Her iki kural bir arada var olur; dosya taşırsanız dikkatli olun.
 
@@ -141,16 +148,17 @@ C_SRC   = OpenKernel/Drivers/Vga/vga.c \
 - `KernelAPI/nonuniversal_api_defs.c`
 - `KernelAPI/OpenKernelUniversalAPI/universal_api_defs.c`
 
-Tüm yollar, `Makefile`'ın bulunduğu dizine görelidir ve `CFLAGS`, `#include <OpenKernel/...>` ifadesinin çözümlenmesi için `-I .` geçirir. Bunun sürüm paketi düzeni için ne anlama geldiğini görmek için [02 - Başlarken](02-getting-started.md) 3. bölümüne bkz.
+Tüm yollar, `Makefile`'ın bulunduğu dizine görelidir ve `CFLAGS`, `#include <OpenKernel/...>` ifadesinin çözümlenmesi için `-I .` geçirir. Bu yollar sürüm paketi düzenini (bir `OpenKernel/` klasörünün yanındaki `Makefile`) varsayar. Git deposunun kökünde klasörün kendisi depodur, bu yüzden `make` şu hatayla başarısız olur: `No rule to make target 'build/OpenKernel/SystemLib/Memory/mem.lib'`. Bkz. [02 - Başlarken](02-getting-started.md) 3. bölüm.
 
 ### Derleme hedefleri
 
 | Hedef | İşlem |
 |---|---|
-| `make` veya `make all` | Tüm kaynakları derler ve `build/os.bin` dosyasını bağlar. |
-| `make iso` | Çekirdeği ve `Boot/grub/grub.cfg` dosyasını `iso/` klasörüne kopyalar, `grub-mkrescue` çalıştırır, `disk.img` yoksa oluşturur. |
+| `make` veya `make all` | Tüm kaynakları derler ve `build/os.bin` dosyasını bağlar (yalnızca sürüm paketi düzeninde). |
+| `make iso` | Çekirdeği ve `Boot/grub/grub.cfg` dosyasını `iso/` klasörüne kopyalar, `grub-mkrescue` çalıştırır, `disk.img` yoksa oluşturur. Depoda `Boot/grub/grub.cfg` bulunmadığı için başarısız olur. |
 | `make run` | ISO'yu derler ve QEMU'da önyükler. |
 | `make clean` | `build/`, `iso/` klasörlerini ve ISO dosyasını siler. |
+| `make kernel_api` | `KernelAPI/` dizinine girip `KernelAPI/build/libopenkernel_api.a` dosyasını derler. |
 
 ## 4. Bağlama betiği (`link.ld`)
 
