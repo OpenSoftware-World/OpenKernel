@@ -168,8 +168,8 @@ Releases are driven entirely by `version.txt`.
 The workflow then:
 
 1. Reads the version.
-2. Copies the tree into `package/OpenKernel/`, excluding `.git`, `.github`, `version.txt`, `install_pkg.sh`, `link.ld`, `Makefile`, `notes.txt`, and `package`.
-3. Places `Makefile`, `link.ld`, `notes.txt`, and `install_pkg.sh` alongside the `OpenKernel/` folder.
+2. Copies the tree into `package/OpenKernel/`, excluding `.git`, `.github`, `version.txt`, all four `install_pkg_for_*` setup scripts, `link.ld`, `Makefile`, `notes.txt`, and `package`.
+3. Places `Makefile`, `link.ld`, `notes.txt`, and the four setup scripts (`install_pkg_for_linux.sh`, `install_pkg_for_macos.sh`, `install_pkg_for_freebsd.sh`, `install_pkg_for_windows.ps1`) alongside the `OpenKernel/` folder.
 4. Produces `OpenKernel_<version>.zip`.
 5. Generates `CHANGELOG.md` from the git log since the previous version bump.
 6. Creates a release tagged `openkernel<version>`.

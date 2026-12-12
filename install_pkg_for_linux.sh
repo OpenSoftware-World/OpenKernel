@@ -11,7 +11,8 @@
 # Supported package managers: apt (Debian/Ubuntu), dnf (Fedora), pacman (Arch).
 #
 # Usage:
-#   sudo ./install_pkg.sh [options]
+#   chmod +x install_pkg_for_linux.sh
+#   sudo ./install_pkg_for_linux.sh [options]
 #
 # Options:
 #   --skip-update   Do not refresh the package lists before installing
@@ -31,7 +32,7 @@
 
 # Fail early with a clear message when run through a POSIX shell (sh/dash)
 if [ -z "${BASH_VERSION:-}" ]; then
-    echo "This script must be run with bash. Try: bash install_pkg.sh" >&2
+    echo "This script must be run with bash. Try: bash install_pkg_for_linux.sh" >&2
     exit 1
 fi
 
@@ -178,7 +179,8 @@ usage() {
 OpenKernel development environment setup
 
 Usage:
-  sudo ./install_pkg.sh [options]
+  chmod +x install_pkg_for_linux.sh
+  sudo ./install_pkg_for_linux.sh [options]
 
 Options:
   --skip-update   Do not refresh the package lists before installing
@@ -519,7 +521,7 @@ verify_tools() {
 
     if [ "$missing" -gt 0 ]; then
         echo ""
-        warn "$missing required tool(s) missing. Run 'sudo ./install_pkg.sh' to install them."
+        warn "$missing required tool(s) missing. Run 'sudo ./install_pkg_for_linux.sh' to install them."
         return 1
     fi
     return 0
@@ -562,7 +564,7 @@ if [ "$VERIFY_ONLY" = 1 ]; then
 fi
 
 if [ "$EUID" -ne 0 ]; then
-    die "Please run as root: sudo ./install_pkg.sh"
+    die "Please run as root: sudo ./install_pkg_for_linux.sh"
 fi
 
 detect_pkg_manager

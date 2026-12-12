@@ -68,7 +68,10 @@ OpenKernel/
 │
 ├── Makefile                         Build rules (release-package layout)
 ├── link.ld                          Linker script
-├── install_pkg.sh                   Host setup (Linux)
+├── install_pkg_for_linux.sh         Host setup (Linux)
+├── install_pkg_for_macos.sh         Host setup (macOS)
+├── install_pkg_for_freebsd.sh       Host setup (FreeBSD)
+├── install_pkg_for_windows.ps1      Host setup (Windows: WSL2 or MSYS2)
 ├── notes.txt                        Bootstrapping instructions
 ├── version.txt                      Release version (5.0)
 └── .github/workflows/               Release packaging and CodeQL
@@ -224,8 +227,8 @@ Adım 1 ve 2 için depoda kod yoktur. `notes.txt` içindeki belgeler bunun kası
 Şu adımları gerçekleştirir:
 
 1. `version.txt` dosyasından sürüm dizesini okur.
-2. Ağacı `.git`, `.github`, `version.txt`, `install_pkg.sh`, `link.ld`, `Makefile`, `notes.txt` ve `package`'ın kendisi hariç tutularak `package/OpenKernel/` içine `rsync` ile kopyalar.
-3. `Makefile`, `link.ld`, `notes.txt`, `install_pkg.sh` dosyalarını `OpenKernel/` klasörünün yanına kopyalar.
+2. Ağacı `.git`, `.github`, `version.txt`, dört `install_pkg_for_*` kurulum betiğinin tamamı, `link.ld`, `Makefile`, `notes.txt` ve `package`'ın kendisi hariç tutularak `package/OpenKernel/` içine `rsync` ile kopyalar.
+3. `Makefile`, `link.ld`, `notes.txt` ve dört kurulum betiğini (`install_pkg_for_linux.sh`, `install_pkg_for_macos.sh`, `install_pkg_for_freebsd.sh`, `install_pkg_for_windows.ps1`) `OpenKernel/` klasörünün yanına kopyalar.
 4. Her şeyi `OpenKernel_<version>.zip` olarak zip dosyasına koyar.
 5. Sürüm artışları arasındaki git günlüğünden `CHANGELOG.md` dosyasını oluşturur.
 6. `openkernel<version>` etiketli bir GitHub sürümü yayınlar.

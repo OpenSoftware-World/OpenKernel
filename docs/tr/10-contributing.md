@@ -168,8 +168,8 @@ Sürümler tamamen `version.txt` tarafından yönetilir.
 Ardından iş akışı:
 
 1. Sürümü okur.
-2. `.git`, `.github`, `version.txt`, `install_pkg.sh`, `link.ld`, `Makefile`, `notes.txt` ve `package` dışarıda bırakarak ağacı `package/OpenKernel/` dizinine kopyalar.
-3. `Makefile`, `link.ld`, `notes.txt` ve `install_pkg.sh` dosyalarını `OpenKernel/` klasörünün yanına yerleştirir.
+2. `.git`, `.github`, `version.txt`, dört `install_pkg_for_*` kurulum betiğinin tamamı, `link.ld`, `Makefile`, `notes.txt` ve `package` dışarıda bırakarak ağacı `package/OpenKernel/` dizinine kopyalar.
+3. `Makefile`, `link.ld`, `notes.txt` ve dört kurulum betiğini (`install_pkg_for_linux.sh`, `install_pkg_for_macos.sh`, `install_pkg_for_freebsd.sh`, `install_pkg_for_windows.ps1`) `OpenKernel/` klasörünün yanına yerleştirir.
 4. `OpenKernel_<version>.zip` üretir.
 5. Önceki sürüm artışından bu yana git günlüğünden `CHANGELOG.md` oluşturur.
 6. `openkernel<version>` etiketli bir sürüm oluşturur.

@@ -68,7 +68,10 @@ OpenKernel/
 │
 ├── Makefile                         Build rules (release-package layout)
 ├── link.ld                          Linker script
-├── install_pkg.sh                   Host setup (Linux)
+├── install_pkg_for_linux.sh         Host setup (Linux)
+├── install_pkg_for_macos.sh         Host setup (macOS)
+├── install_pkg_for_freebsd.sh       Host setup (FreeBSD)
+├── install_pkg_for_windows.ps1      Host setup (Windows: WSL2 or MSYS2)
 ├── notes.txt                        Bootstrapping instructions
 ├── version.txt                      Release version (5.0)
 └── .github/workflows/               Release packaging and CodeQL
@@ -224,8 +227,8 @@ There is no code in the repository for steps 1 and 2. The documentation in `note
 It performs these steps:
 
 1. Read the version string from `version.txt`.
-2. `rsync` the tree into `package/OpenKernel/`, excluding `.git`, `.github`, `version.txt`, `install_pkg.sh`, `link.ld`, `Makefile`, `notes.txt`, and `package` itself.
-3. Copy `Makefile`, `link.ld`, `notes.txt`, `install_pkg.sh` next to the `OpenKernel/` folder.
+2. `rsync` the tree into `package/OpenKernel/`, excluding `.git`, `.github`, `version.txt`, all four `install_pkg_for_*` setup scripts, `link.ld`, `Makefile`, `notes.txt`, and `package` itself.
+3. Copy `Makefile`, `link.ld`, `notes.txt` and the four setup scripts (`install_pkg_for_linux.sh`, `install_pkg_for_macos.sh`, `install_pkg_for_freebsd.sh`, `install_pkg_for_windows.ps1`) next to the `OpenKernel/` folder.
 4. Zip everything as `OpenKernel_<version>.zip`.
 5. Generate `CHANGELOG.md` from the git log between version bumps.
 6. Publish a GitHub release tagged `openkernel<version>`.

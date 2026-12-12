@@ -62,7 +62,10 @@ OpenKernel/
 ├── VFS/             Thin dispatch layer over the file systems
 ├── Makefile         Build rules
 ├── link.ld          Linker script
-├── install_pkg.sh   Host environment setup script (Linux only)
+├── install_pkg_for_linux.sh Host setup script (Linux)
+├── install_pkg_for_macos.sh Host setup script (macOS)
+├── install_pkg_for_freebsd.sh Host setup script (FreeBSD)
+├── install_pkg_for_windows.ps1 Host setup script (Windows: WSL2 or MSYS2)
 ├── notes.txt        Short bootstrapping instructions
 └── version.txt      Release version
 ```

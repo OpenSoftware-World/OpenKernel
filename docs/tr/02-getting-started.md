@@ -4,7 +4,7 @@
 
 ---
 
-Bu belge, neyin kurulu olması gerektiğini, bir Linux ana makinesinin nasıl kurulacağını ve OpenKernel'i *kendi* işletim sisteminizin önyüklenebilir bir görüntüsüne dönüştürmek için gerekli tam adımları açıklar.
+Bu belge, neyin kurulu olması gerektiğini, Linux, macOS, FreeBSD veya Windows üzerinde bir ana makinenin nasıl kurulacağını ve OpenKernel'i *kendi* işletim sisteminizin önyüklenebilir bir görüntüsüne dönüştürmek için gerekli tam adımları açıklar.
 
 ## 1. Gereksinimler
 
@@ -19,24 +19,35 @@ Bu belge, neyin kurulu olması gerektiğini, bir Linux ana makinesinin nasıl ku
 | `qemu-system-i386` | `make run` tarafından kullanılan emülatör. |
 | `grub-mkrescue` | Önyüklenebilir ISO'yu oluşturur. |
 | `xorriso` | `grub-mkrescue` tarafından altyapıda kullanılır. |
-| `grub-pc-bin` (Debian) / `grub2-pc-modules` (Fedora) / `grub` (Arch) | `grub-mkrescue` için 32 bit GRUB modüllerini sağlar. |
+| `grub-pc-bin` (Debian) / `grub2-pc-modules` (Fedora) / `grub` (Arch) / `grub2-pcbsd` (FreeBSD) | `grub-mkrescue` için 32 bit GRUB modüllerini sağlar. macOS GRUB'u kaynaktan derler; MSYS2'de `grub-mkrescue` yoktur. |
 
 ### İsteğe bağlı araçlar
 
 | Araç | Neden |
 |---|---|
 | `git` | Sürüm kontrolü ve sürüm değişiklik günlüğü. |
-| PulseAudio istemci kütüphanesi | `make run` komutu, `-audiodev pa` üzerinden bir Sound Blaster 16 cihazı bağlar. Çalışan bir ses arka ucu olmadan QEMU bu cihazda uyarı verebilir veya başarısız olabilir. |
+| PulseAudio istemci kütüphanesi (Linux), OSS desteği (FreeBSD), CoreAudio desteği (macOS) | `make run` komutu, `-audiodev pa` üzerinden bir Sound Blaster 16 cihazı bağlar. Çalışan bir ses arka ucu olmadan QEMU bu cihazda uyarı verebilir veya başarısız olabilir. |
 
-### Platform
+### Platform desteği
 
-`install_pkg.sh` yalnızca **Linux**'u destekler (apt, dnf, pacman). Windows veya macOS'ta araçları elle kurmak zorundasınız.
+Depo kökünde her ana makine platformu için bir kurulum betiği bulunur. Amaçları aynıdır - makineyi Makefile için hazırlamak ve `i686-elf` çapraz derleyicisini sağlamak - ancak uygulama ve otomasyon düzeyi farklıdır.
+
+| Ana makine | Betik | Durum |
+|---|---|---|
+| Linux (apt, dnf, pacman) | `install_pkg_for_linux.sh` | Tam destek: paket kurulumu, çapraz derleyici, doğrulama |
+| macOS (Homebrew) | `install_pkg_for_macos.sh` | Tam destek: Homebrew paketleri, çapraz derleyici, GRUB'u kaynaktan derleme |
+| FreeBSD | `install_pkg_for_freebsd.sh` | FreeBSD'de tam destek; OpenBSD ve NetBSD açıklamayla durur |
+| Windows | `install_pkg_for_windows.ps1` | Varsayılan WSL2 modu Linux betiğini çalıştırır (tam destek); yerel MSYS2 modu derler ama ISO üretemez |
+
+**Betikler birbirinin aynısı değildir.** Linux betiği root olarak (`sudo` ile) çalıştırılmalıdır; FreeBSD betiği root olarak başlatılmadığında kurulum adımları için `sudo` kullanır; macOS betiği normal kullanıcı olarak çalışır ve root olarak çalıştırılmamalıdır. FreeBSD `make` değil `gmake` kullanır. Windows, MSYS2'de `grub-mkrescue` paketlenmediği için varsayılan olarak WSL2'ye devreder. Bir şey çalıştırmadan önce platformunuzun bölümünü okuyun.
 
 ## 2. Ana makine ortamının kurulması
 
+### 2.1 Linux
+
 ```bash
-chmod +x install_pkg.sh
-sudo ./install_pkg.sh
+chmod +x install_pkg_for_linux.sh
+sudo ./install_pkg_for_linux.sh
 ```
 
 Betik şunları yapar:
@@ -59,8 +70,86 @@ Seçenekler:
 Herhangi bir şey kurmadan araçları istediğiniz zaman yeniden denetlemek için:
 
 ```bash
-./install_pkg.sh --verify-only
+./install_pkg_for_linux.sh --verify-only
 ```
+
+### 2.2 macOS
+
+```bash
+chmod +x install_pkg_for_macos.sh
+./install_pkg_for_macos.sh
+```
+
+Bu betiği **`sudo` ile çalıştırmayın**; Homebrew root olarak çalışmayı reddeder ve çapraz araç zinciri ev dizininizin altına kurulur, bu nedenle root erişimine gerek yoktur. Çalıştırmadan önce Xcode Command Line Tools (`xcode-select --install`) ve Homebrew (https://brew.sh) kurun.
+
+Betik:
+
+1. Xcode Command Line Tools ve Homebrew'i denetler.
+2. Derlemenin ihtiyaç duyduğu Homebrew paketlerini kurar (`nasm`, `xorriso`, `mtools`, `qemu` ve çapraz derleyici/GRUB derleme bağımlılıkları).
+3. `i686-elf` çapraz derleyicisini sağlar: önce Homebrew `i686-elf-gcc` formülünü dener, olmazsa binutils ve GCC'yi `OPENKERNEL_CROSS_PREFIX` (varsayılan `$HOME/.local/openkernel-cross`) altında kaynaktan derler.
+4. `grub-mkrescue` aracını GNU GRUB kaynağından (varsayılan 2.12) derler, çünkü Homebrew bunu paketlemez. Bu, betiğin en kırılgan adımıdır.
+5. Yeni terminallerin araç zincirini bulabilmesi için kabuk profilinize PATH ekler.
+6. Her aracı doğrular ve bir kontrol listesi yazdırır.
+
+Seçenekler:
+
+| Seçenek | Etki |
+|---|---|
+| `--skip-update` | Kurulumdan önce `brew update` çalıştırma |
+| `--upgrade` | Kurulu paketler için ayrıca `brew upgrade` çalıştırma |
+| `--skip-brew-cross` | Homebrew `i686-elf` formülünü hiç deneme |
+| `--skip-cross` | Çapraz derleyici kurulumunu atla (`make` olmadan başarısız olur) |
+| `--skip-grub` | GRUB derlemesini atla (`make iso` olmadan başarısız olur) |
+| `--patch-makefile` | Makefile ses arka ucunu `coreaudio` olarak değiştir |
+| `--verify-only` | Yalnızca kontrol listesini yazdırır; hiçbir şey kurmaz |
+
+Kaynaktan derleme, `OPENKERNEL_CROSS_BUILD_DIR` (varsayılan `$HOME/Library/Caches/openkernel-cross`) içinde yaklaşık 6 GB boş alan gerektirir. Kurulumdan sonra `make` ve `make iso` çalışır; `make run` için `--patch-makefile` veya `-audiodev coreaudio,id=snd0` biçiminde elle değişiklik gerekir.
+
+### 2.3 FreeBSD
+
+```bash
+chmod +x install_pkg_for_freebsd.sh
+./install_pkg_for_freebsd.sh
+```
+
+Betik `pkg` kullanır ve root olarak başlatılmadığında tek tek kurulum adımlarını `sudo` ile çalıştırır; böylece derlemenin kendisi root olarak çalışmaz. Gerekirse `pkg` önyüklemesini yapar; `nasm`, `xorriso`, `mtools`, QEMU, GNU make ve çapraz derleyici derleme bağımlılıklarını kurar; `i686-elf` çapraz derleyicisini derler ve `grub-mkrescue` için `grub2-pcbsd` kurar.
+
+Proje Makefile'ı GNU make uzantıları kullandığı için GNU make zorunludur; FreeBSD'nin `bmake` aracı bunu derleyemez. `make` değil `gmake` kullanın.
+
+Seçenekler:
+
+| Seçenek | Etki |
+|---|---|
+| `--skip-update` | Kurulumdan önce `pkg` kataloglarını yenileme |
+| `--upgrade` | Kurulu paketler için ayrıca `pkg upgrade` çalıştırma |
+| `--skip-cross` | Çapraz derleyiciyi derleme (`make` olmadan başarısız olur) |
+| `--patch-makefile` | Makefile ses arka ucunu `oss` olarak değiştir |
+| `--verify-only` | Yalnızca kontrol listesini yazdırır; hiçbir şey kurmaz |
+
+Yalnızca **FreeBSD** desteklenir: OpenBSD ve NetBSD'de test edilmiş bir `grub-mkrescue` paketi yoktur ve betik, ISO hedefinin çalışacağını varsaymak yerine açıklamayla durur. Kurulumdan sonra `gmake`, `gmake iso` ve `gmake run` kullanın; stok FreeBSD QEMU'da PulseAudio arka ucu olmadığı için `gmake run` için `--patch-makefile` (veya `-audiodev oss,id=snd0` biçiminde elle değişiklik) gerekir.
+
+### 2.4 Windows
+
+Windows betiği bir PowerShell 5.1 sarmalayıcısıdır ve iki modu vardır:
+
+- **WSL2 (varsayılan, önerilen)** - bir Linux dağıtımı başlatır ve içinde `install_pkg_for_linux.sh` çalıştırır. Her şey çalışır: `make`, `make iso` ve `make run`.
+- **MSYS2 (kısmi)** - MSYS2'nin sağladıklarını kurar ve çapraz derleyiciyi derler; böylece `make` bir MSYS2 kabuğunda derler. MSYS2'de `grub-mkrescue` yoktur, bu nedenle `make iso` ve `make run` orada çalışamaz.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install_pkg_for_windows.ps1
+```
+
+| Parametre | Etki |
+|---|---|
+| `-Mode Wsl` | Varsayılan; WSL2 içinde tam Linux kurulumunu çalıştırır |
+| `-Mode Msys2` | Kısmi yerel kurulum; yalnızca derleme, ISO yok |
+| `-Distro <ad>` | Kullanılacak WSL dağıtımı (varsayılan `Ubuntu`) |
+| `-PatchMakefile` | Makefile ses arka ucunu değiştirir (WSL'de `none`, MSYS2'de `dsound`) |
+| `-SkipCross` | Çapraz derleyici derlemesini atla |
+| `-VerifyOnly` | Yalnızca kontrol listesini yazdırır; hiçbir şey kurmaz |
+| `-InstallWsl` | WSL2'yi veya eksik dağıtımı kurar (Yönetici hakları ve genellikle yeniden başlatma gerekir) |
+
+WSL2, Windows 10 2004+ veya Windows 11 ve etkin sanallaştırma gerektirir. QEMU'nun grafik penceresi WSLg (Windows 11) veya bir X sunucusu gerektirir; `-serial stdio` çıktısı ikisi olmadan da çalışır. Betik, WSL modunda yanında `install_pkg_for_linux.sh` dosyasını gerektirir.
 
 ## 3. İki dizin düzenini anlamak
 
@@ -73,7 +162,10 @@ OpenKernel/          <- repository root, Makefile lives here
 ├── Makefile
 ├── link.ld
 ├── notes.txt
-├── install_pkg.sh
+├── install_pkg_for_linux.sh
+├── install_pkg_for_macos.sh
+├── install_pkg_for_freebsd.sh
+├── install_pkg_for_windows.ps1
 ├── version.txt
 ├── Kernel/
 ├── Drivers/
@@ -99,7 +191,10 @@ project/                     <- you run make here
 ├── Makefile
 ├── link.ld
 ├── notes.txt
-├── install_pkg.sh
+├── install_pkg_for_linux.sh
+├── install_pkg_for_macos.sh
+├── install_pkg_for_freebsd.sh
+├── install_pkg_for_windows.ps1
 └── OpenKernel/              <- the kernel source tree
     ├── Kernel/
     ├── Drivers/
@@ -122,10 +217,14 @@ Kalan tek bağlantı tanısı `warning: cannot find entry symbol _start` uyarıs
 ```bash
 mkdir -p package/OpenKernel
 rsync -av --exclude='.git' --exclude='.github' --exclude='version.txt' \
-     --exclude='package' --exclude='install_pkg.sh' --exclude='link.ld' \
+     --exclude='package' --exclude='install_pkg_for_linux.sh' \
+     --exclude='install_pkg_for_macos.sh' --exclude='install_pkg_for_freebsd.sh' \
+     --exclude='install_pkg_for_windows.ps1' --exclude='link.ld' \
      --exclude='Makefile' --exclude='notes.txt' \
      ./ package/OpenKernel/
-cp Makefile link.ld notes.txt install_pkg.sh package/
+cp Makefile link.ld notes.txt \
+   install_pkg_for_linux.sh install_pkg_for_macos.sh \
+   install_pkg_for_freebsd.sh install_pkg_for_windows.ps1 package/
 ```
 
 Ardından `package/` içinden `make` çalıştırın.
