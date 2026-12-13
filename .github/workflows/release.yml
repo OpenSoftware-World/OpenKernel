@@ -35,13 +35,19 @@ jobs:
             --exclude='.github' \
             --exclude='version.txt' \
             --exclude='package' \
-            --exclude='install_pkg.sh' \
+            --exclude='install_pkg_for_linux.sh' \
+            --exclude='install_pkg_for_macos.sh' \
+            --exclude='install_pkg_for_freebsd.sh' \
+            --exclude='install_pkg_for_windows.ps1' \
             --exclude='link.ld' \
             --exclude='Makefile' \
             --exclude='notes.txt' \
             ./ package/OpenKernel/
 
-          cp install_pkg.sh package/
+          cp install_pkg_for_linux.sh package/
+          cp install_pkg_for_macos.sh package/
+          cp install_pkg_for_freebsd.sh package/
+          cp install_pkg_for_windows.ps1 package/
           cp link.ld package/
           cp Makefile package/
           cp notes.txt package/
@@ -49,7 +55,11 @@ jobs:
       - name: Create ZIP package
         run: |
           cd package
-          zip -r OpenKernel_${{ steps.version.outputs.version }}.zip OpenKernel install_pkg.sh link.ld Makefile notes.txt
+          zip -r OpenKernel_${{ steps.version.outputs.version }}.zip \
+            OpenKernel \
+            install_pkg_for_linux.sh install_pkg_for_macos.sh \
+            install_pkg_for_freebsd.sh install_pkg_for_windows.ps1 \
+            link.ld Makefile notes.txt
 
       - name: Generate Changelog (version.txt based)
         run: |
