@@ -1,6 +1,11 @@
-To make sure you're ready to develop an OpenKernel-based operating system, do the following (Applies only to Linux distributions.):
+To make sure you're ready to develop an OpenKernel-based operating system, run the setup script for your platform:
 
-* Open your terminal and type “chmod +x install_pkg.sh”, then type ./install_pkg.sh to download the essential packages you need to get started with system development. (The script also builds the i686-elf cross compiler, i686-elf-gcc and i686-elf-ld from source when it is missing, so you do not need to set it up yourself. The first run takes longer because of this build.)
+* Linux: type "chmod +x install_pkg_for_linux.sh", then "sudo ./install_pkg_for_linux.sh".
+* macOS: type "chmod +x install_pkg_for_macos.sh", then "./install_pkg_for_macos.sh" (do not use sudo). Xcode Command Line Tools and Homebrew must already be installed.
+* FreeBSD: type "chmod +x install_pkg_for_freebsd.sh", then "./install_pkg_for_freebsd.sh". Use "gmake" instead of "make". Only FreeBSD is supported.
+* Windows: run "powershell -ExecutionPolicy Bypass -File .\install_pkg_for_windows.ps1". The default WSL2 mode runs the Linux script inside WSL and supports the full workflow; the MSYS2 mode can compile but cannot build the ISO.
+
+Each script installs the essential packages for system development and builds the i686-elf cross compiler (i686-elf-gcc and i686-elf-ld) from source when it is missing, so you do not need to set it up yourself. The first run takes longer because of this build. The macOS and FreeBSD scripts also build or install grub-mkrescue; the Windows script delegates to the Linux script in WSL2.
 
 Now let’s get to what you need to do to develop your OpenKernel-based operating system:
 
