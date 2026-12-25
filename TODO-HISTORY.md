@@ -8,15 +8,15 @@ This is a technical document that tracks the history of tasks to be done for Ope
 | Task Information | Value |
 |---|---|
 | Who should perform the task? | A developer should perform this task. |
-| Completion Status | **X** |
-| Task completion note | |
+| Completion Status | **OK** |
+| Task completion note | The relevant section has been added to the PRINCIPLES.md file and explained in detail. (Written by OpenSoftware-World.) |
 | Task priority | Low |
 | Task owner | Developer |
 | OpenKernel system libraries/components that can or should be used | - |
-| Test status | |
-| Test environment | |
-| Test result | |
-| Test note | |
+| Testing status | NOT TESTED |
+| Testing environment | Computer |
+| Test result | It has not been tested, so no results are available. |
+| Test note | It hasn't been tested because there's no need to; as the code changes over time, we'll come to understand it better. |
 
 ---
 

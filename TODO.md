@@ -45,15 +45,15 @@ This is a technical document that explains in detail the tasks to be done for Op
 | Task Information | Value |
 |---|---|
 | Who should perform the task? | A developer should perform this task. |
-| Completion Status | **X** |
-| Task completion note | |
+| Completion Status | **OK** |
+| Task completion note | The relevant section has been added to the PRINCIPLES.md file and explained in detail. (Written by OpenSoftware-World.) |
 | Task priority | Low |
 | Task owner | Developer |
 | OpenKernel system libraries/components that can or should be used | - |
-| Testing status | |
-| Testing environment | |
-| Test result | |
-| Test note | |
+| Testing status | NOT TESTED |
+| Testing environment | Computer |
+| Test result | It has not been tested, so no results are available. |
+| Test note | It hasn't been tested because there's no need to; as the code changes over time, we'll come to understand it better. |
 
  #### Why is this required?:
   * Because I do not want the OpenKernel project to contain code from Linux, XNU, NT, or other kernel projects, and I do not want a copyright infringement situation to arise against kernel projects such as XNU and NT.
