@@ -179,7 +179,7 @@ This is a technical document that explains in detail the tasks to be done for Op
 
 ---
 
-### OpenKernel version 6.0 will be released.
+### 7. OpenKernel version 6.0 will be released.
 | Task Information | Value |
 |---|---|
 | Who should perform the task? | A developer should perform this task. |
